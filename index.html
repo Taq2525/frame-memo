@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>動画編集点（時間・フレーム）管理</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: #334155;
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.4;
+      padding-bottom: 32px;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fps-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    select, input[type="text"], input[type="number"], textarea {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    select:focus, input:focus, textarea:focus {
+      border-color: var(--primary);
+    }
+
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+    }
+
+    .video-box {
+      position: relative;
+      width: 100%;
+      background: #000;
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 16 / 9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .video-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 16px;
+      text-align: center;
+    }
+
+    .time-readout {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-top: 10px;
+      padding: 8px 10px;
+      background: #0b1120;
+      border-radius: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .time-main {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .frame-main {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .seek-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface-2);
+      cursor: pointer;
+      min-height: 44px;
+      touch-action: manipulation;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      background: var(--primary);
+    }
+
+    button.accent {
+      background: var(--accent);
+      color: #052e16;
+    }
+
+    button.danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.4);
+    }
+
+    button.ghost {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    button.small {
+      min-height: 36px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .row-between {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      font-size: 14px;
+      border-radius: 8px;
+      padding: 10px 14px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+      background: var(--surface);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      min-height: 40px;
+      font-size: 13px;
+    }
+
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .tab-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tab-panel.active {
+      display: flex;
+    }
+
+    .type-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .chip.active {
+      background: rgba(59, 130, 246, 0.2);
+      border-color: var(--primary);
+      color: #93c5fd;
+    }
+
+    .item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item.assigned {
+      border-color: rgba(16, 185, 129, 0.5);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .badge.unassigned {
+      background: rgba(245, 158, 11, 0.2);
+      color: #fcd34d;
+    }
+
+    .badge.assigned {
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .badge.kind-se {
+      background: rgba(139, 92, 246, 0.25);
+      color: #c4b5fd;
+    }
+
+    .badge.kind-img {
+      background: rgba(236, 72, 153, 0.25);
+      color: #f9a8d4;
+    }
+
+    .item-text {
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .muted {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 150px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    /* モーダル */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      z-index: 50;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 10px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 640px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0f172a;
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      z-index: 60;
+      display: none;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+    }
+
+    .toast.show {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>動画編集点メモ</h1>
+    <div class="fps-wrap">
+      <label for="fpsSelect">FPS</label>
+      <select id="fpsSelect">
+        <option value="24">24</option>
+        <option value="25">25</option>
+        <option value="29.97">29.97</option>
+        <option value="30" selected>30</option>
+        <option value="59.94">59.94</option>
+        <option value="60">60</option>
+      </select>
+    </div>
+  </header>
+
+  <main>
+    <!-- 動画プレーヤー -->
+    <section class="card">
+      <div class="row-between" style="margin-bottom: 8px;">
+        <label class="file-label" for="videoInput">MP4動画を選択</label>
+        <input id="videoInput" type="file" accept="video/mp4,video/*" />
+        <span id="videoName" class="muted">未選択（端末内のみで再生）</span>
+      </div>
+
+      <div class="video-box">
+        <video id="video" playsinline controls></video>
+        <div id="videoPlaceholder" class="video-placeholder">
+          <div>「MP4動画を選択」から端末内の動画を選んでください</div>
+          <div>※外部サーバーへアップロードされません</div>
+        </div>
+      </div>
+
+      <div class="time-readout">
+        <span id="timeDisplay" class="time-main">00:00.000</span>
+        <span id="frameDisplay" class="frame-main">0 F</span>
+      </div>
+
+      <div class="seek-grid">
+        <button id="seekM10">-10F</button>
+        <button id="seekM1">-1F</button>
+        <button id="playPause" class="primary">再生</button>
+        <button id="seekP1">+1F</button>
+        <button id="seekP10">+10F</button>
+      </div>
+    </section>
+
+    <!-- タブ -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="telop">テロップ (<span id="telopCount">0</span>)</button>
+      <button class="tab-btn" data-tab="marker">SE・画像等 (<span id="markerCount">0</span>)</button>
+      <button class="tab-btn" data-tab="export">出力</button>
+    </nav>
+
+    <!-- テロップ管理 -->
+    <section id="tab-telop" class="card tab-panel active">
+      <div class="row-between">
+        <div class="row">
+          <button id="openImportBtn" class="primary small">テロップ一括取込</button>
+          <button id="addTelopBtn" class="small">＋ テロップ追加</button>
+        </div>
+        <label class="muted" style="display:flex; align-items:center; gap:4px;">
+          <input type="checkbox" id="filterUnassigned" /> 未割当のみ
+        </label>
+      </div>
+
+      <div id="telopList" class="item-list"></div>
+    </section>
+
+    <!-- SE・画像・メモ記録 -->
+    <section id="tab-marker" class="card tab-panel">
+      <div class="type-chips" id="kindChips">
+        <button class="chip active" data-kind="SE">SE</button>
+        <button class="chip" data-kind="画像">画像</button>
+        <button class="chip" data-kind="テロップ単発">テロップ単発</button>
+        <button class="chip" data-kind="メモ">メモ</button>
+      </div>
+      <div class="row">
+        <input id="markerText" type="text" placeholder="内容（例: ドンッ、矢印画像など）" style="flex:1;" />
+        <button id="addMarkerBtn" class="accent">現在位置で記録</button>
+      </div>
+      <div id="markerList" class="item-list"></div>
+    </section>
+
+    <!-- 出力 -->
+    <section id="tab-export" class="card tab-panel">
+      <div class="row-between">
+        <select id="exportFormat">
+          <option value="simple">シンプル形式（テキスト）</option>
+          <option value="timecode">タイムコード形式（テキスト）</option>
+          <option value="csv">CSV形式</option>
+        </select>
+        <label class="muted" style="display:flex; align-items:center; gap:4px;">
+          <input type="checkbox" id="includeUnassigned" checked /> 未割当テロップも含める
+        </label>
+      </div>
+
+      <textarea id="exportArea" readonly></textarea>
+
+      <div class="row">
+        <button id="copyBtn" class="primary" style="flex:1;">コピー</button>
+        <button id="downloadBtn" class="accent" style="flex:1;">ファイル保存</button>
+      </div>
+
+      <div class="row-between" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
+        <span class="muted">全データを消去してやり直す場合</span>
+        <button id="clearAllBtn" class="danger small">全件クリア</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 一括取り込みモーダル -->
+  <div id="importModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="row-between">
+        <strong>テロップ一括取込（改行区切り）</strong>
+        <button id="closeImportBtn" class="ghost small">閉じる</button>
+      </div>
+      <div class="row-between">
+        <label class="file-label small" for="txtFileInput" style="min-height:36px; padding:6px 12px; font-size:13px;">.txtファイルから読込</label>
+        <input id="txtFileInput" type="file" accept=".txt,text/plain" />
+        <span id="importPreviewCount" class="muted">有効なテロップ：0件（空行は除外）</span>
+      </div>
+      <textarea id="importText" placeholder="ここにテロップを改行区切りで貼り付けるか、.txtファイルを読み込んでください。
+空行やスペースのみの行は自動で無視されます。"></textarea>
+      <div class="row">
+        <button id="importAppendBtn" class="primary" style="flex:1;">末尾に追加して取込</button>
+        <button id="importReplaceBtn" class="danger" style="flex:1;">置換えで取込</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STORAGE_KEY = 'frame_memo_app_v1';
+
+    let state = {
+      fps: 30,
+      telops: [],   // { id, text, time: number|null, frame: number|null }
+      markers: [],  // { id, kind, text, time: number, frame: number }
+      selectedKind: 'SE'
+    };
+
+    let currentVideoUrl = null;
+
+    // 要素取得
+    const video = document.getElementById('video');
+    const videoInput = document.getElementById('videoInput');
+    const videoName = document.getElementById('videoName');
+    const videoPlaceholder = document.getElementById('videoPlaceholder');
+    const fpsSelect = document.getElementById('fpsSelect');
+    const timeDisplay = document.getElementById('timeDisplay');
+    const frameDisplay = document.getElementById('frameDisplay');
+    const playPauseBtn = document.getElementById('playPause');
+
+    const telopCountEl = document.getElementById('telopCount');
+    const markerCountEl = document.getElementById('markerCount');
+    const telopListEl = document.getElementById('telopList');
+    const markerListEl = document.getElementById('markerList');
+    const filterUnassignedEl = document.getElementById('filterUnassigned');
+
+    const markerTextEl = document.getElementById('markerText');
+    const exportFormatEl = document.getElementById('exportFormat');
+    const includeUnassignedEl = document.getElementById('includeUnassigned');
+    const exportAreaEl = document.getElementById('exportArea');
+
+    const importModal = document.getElementById('importModal');
+    const importTextEl = document.getElementById('importText');
+    const importPreviewCountEl = document.getElementById('importPreviewCount');
+    const txtFileInput = document.getElementById('txtFileInput');
+    const toastEl = document.getElementById('toast');
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+    }
+
+    function uid() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('保存失敗', e);
+      }
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed };
+        }
+      } catch (e) {
+        console.warn('読込失敗', e);
+      }
+      fpsSelect.value = String(state.fps);
+    }
+
+    function getFps() {
+      return parseFloat(state.fps) || 30;
+    }
+
+    function formatTime(sec) {
+      if (sec == null || Number.isNaN(sec)) return '--:--.---';
+      const s = Math.max(0, sec);
+      const mins = Math.floor(s / 60);
+      const rem = s % 60;
+      const wholeSec = Math.floor(rem);
+      const ms = Math.floor((rem - wholeSec) * 1000);
+      return `${String(mins).padStart(2, '0')}:${String(wholeSec).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+    }
+
+    function formatTimecode(sec) {
+      if (sec == null || Number.isNaN(sec)) return '--:--:--:--';
+      const fps = getFps();
+      const totalFrames = Math.round(Math.max(0, sec) * fps);
+      const f = totalFrames % Math.round(fps);
+      const totalSec = Math.floor(totalFrames / Math.round(fps));
+      const s = totalSec % 60;
+      const m = Math.floor(totalSec / 60) % 60;
+      const h = Math.floor(totalSec / 3600);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}:${String(f).padStart(2, '0')}`;
+    }
+
+    function timeToFrame(sec) {
+      return Math.round(Math.max(0, sec) * getFps());
+    }
+
+    function updateReadout() {
+      const t = video.currentTime || 0;
+      timeDisplay.textContent = formatTime(t);
+      frameDisplay.textContent = `${timeToFrame(t)} F`;
+    }
+
+    function seekFrames(delta) {
+      if (!video.src) return;
+      video.pause();
+      const step = 1 / getFps();
+      const target = Math.min(
+        Number.isFinite(video.duration) ? video.duration : 999999,
+        Math.max(0, (video.currentTime || 0) + delta * step)
+      );
+      video.currentTime = target;
+      updateReadout();
+    }
+
+    function parseTelopLines(text) {
+      return text
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line.length > 0);
+    }
+
+    function updateImportPreview() {
+      const lines = parseTelopLines(importTextEl.value);
+      importPreviewCountEl.textContent = `有効なテロップ：${lines.length}件（空行は除外）`;
+    }
+
+    function renderTelops() {
+      telopCountEl.textContent = String(state.telops.length);
+      const onlyUnassigned = filterUnassignedEl.checked;
+      const list = onlyUnassigned
+        ? state.telops.filter(t => t.frame == null)
+        : state.telops;
+
+      telopListEl.innerHTML = '';
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'muted';
+        empty.style.padding = '12px 0';
+        empty.style.textAlign = 'center';
+        empty.textContent = onlyUnassigned ? '未割当のテロップはありません。' : 'テロップがありません。「テロップ一括取込」または「＋ テロップ追加」から登録してください。';
+        telopListEl.appendChild(empty);
+        return;
+      }
+
+      list.forEach((item) => {
+        const div = document.createElement('div');
+        div.className = 'item' + (item.frame != null ? ' assigned' : '');
+
+        const top = document.createElement('div');
+        top.className = 'row-between';
+
+        const badge = document.createElement('span');
+        if (item.frame != null) {
+          badge.className = 'badge assigned';
+          badge.textContent = `${formatTime(item.time)} / ${item.frame} F`;
+          badge.style.cursor = 'pointer';
+          badge.title = 'タップでこの位置へシーク';
+          badge.onclick = () => {
+            if (!video.src) return;
+            video.currentTime = item.time;
+            updateReadout();
+          };
+        } else {
+          badge.className = 'badge unassigned';
+          badge.textContent = '未割当';
+        }
+
+        const kindBadge = document.createElement('span');
+        kindBadge.className = 'badge';
+        kindBadge.textContent = 'テロップ';
+
+        const left = document.createElement('div');
+        left.className = 'row';
+        left.appendChild(kindBadge);
+        left.appendChild(badge);
+        top.appendChild(left);
+
+        const textEl = document.createElement('div');
+        textEl.className = 'item-text';
+        textEl.textContent = item.text;
+
+        const actions = document.createElement('div');
+        actions.className = 'row';
+
+        const assignBtn = document.createElement('button');
+        assignBtn.className = 'accent small';
+        assignBtn.textContent = item.frame != null ? '現在位置で上書き' : '現在位置を割当';
+        assignBtn.onclick = () => {
+          const t = video.currentTime || 0;
+          item.time = t;
+          item.frame = timeToFrame(t);
+          saveState();
+          renderTelops();
+          renderExport();
+          showToast(`割当: ${item.frame} F`);
+        };
+
+        const editBtn = document.createElement('button');
+        editBtn.className = 'small';
+        editBtn.textContent = '編集';
+        editBtn.onclick = () => {
+          const next = prompt('テロップ文言を編集', item.text);
+          if (next === null) return;
+          const trimmed = next.trim();
+          if (!trimmed) return;
+          item.text = trimmed;
+          saveState();
+          renderTelops();
+          renderExport();
+        };
+
+        actions.appendChild(assignBtn);
+        actions.appendChild(editBtn);
+
+        if (item.frame != null) {
+          const unassignBtn = document.createElement('button');
+          unassignBtn.className = 'ghost small';
+          unassignBtn.textContent = '解除';
+          unassignBtn.onclick = () => {
+            item.time = null;
+            item.frame = null;
+            saveState();
+            renderTelops();
+            renderExport();
+          };
+          actions.appendChild(unassignBtn);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'danger small';
+        delBtn.textContent = '削除';
+        delBtn.onclick = () => {
+          state.telops = state.telops.filter(t => t.id !== item.id);
+          saveState();
+          renderTelops();
+          renderExport();
+        };
+        actions.appendChild(delBtn);
+
+        div.appendChild(top);
+        div.appendChild(textEl);
+        div.appendChild(actions);
+        telopListEl.appendChild(div);
+      });
+    }
+
+    function renderMarkers() {
+      markerCountEl.textContent = String(state.markers.length);
+      markerListEl.innerHTML = '';
+
+      if (state.markers.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'muted';
+        empty.style.padding = '12px 0';
+        empty.style.textAlign = 'center';
+        empty.textContent = 'SE・画像等の記録はまだありません。';
+        markerListEl.appendChild(empty);
+        return;
+      }
+
+      const sorted = [...state.markers].sort((a, b) => a.time - b.time);
+      sorted.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'item assigned';
+
+        const top = document.createElement('div');
+        top.className = 'row-between';
+
+        const left = document.createElement('div');
+        left.className = 'row';
+
+        const kb = document.createElement('span');
+        kb.className = 'badge' + (m.kind === 'SE' ? ' kind-se' : m.kind === '画像' ? ' kind-img' : '');
+        kb.textContent = m.kind;
+
+        const tb = document.createElement('span');
+        tb.className = 'badge assigned';
+        tb.textContent = `${formatTime(m.time)} / ${m.frame} F`;
+        tb.style.cursor = 'pointer';
+        tb.onclick = () => {
+          if (!video.src) return;
+          video.currentTime = m.time;
+          updateReadout();
+        };
+
+        left.appendChild(kb);
+        left.appendChild(tb);
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'danger small';
+        delBtn.textContent = '削除';
+        delBtn.onclick = () => {
+          state.markers = state.markers.filter(x => x.id !== m.id);
+          saveState();
+          renderMarkers();
+          renderExport();
+        };
+
+        top.appendChild(left);
+        top.appendChild(delBtn);
+
+        const textEl = document.createElement('div');
+        textEl.className = 'item-text';
+        textEl.textContent = m.text;
+
+        div.appendChild(top);
+        div.appendChild(textEl);
+        markerListEl.appendChild(div);
+      });
+    }
+
+    function buildExportRows() {
+      const includeUnassigned = includeUnassignedEl.checked;
+      const rows = [];
+
+      state.telops.forEach(t => {
+        if (t.frame == null && !includeUnassigned) return;
+        rows.push({
+          time: t.time,
+          frame: t.frame,
+          kind: 'テロップ',
+          text: t.text
+        });
+      });
+
+      state.markers.forEach(m => {
+        rows.push({
+          time: m.time,
+          frame: m.frame,
+          kind: m.kind,
+          text: m.text
+        });
+      });
+
+      rows.sort((a, b) => {
+        if (a.time == null && b.time == null) return 0;
+        if (a.time == null) return 1;
+        if (b.time == null) return -1;
+        return a.time - b.time;
+      });
+
+      return rows;
+    }
+
+    function renderExport() {
+      const rows = buildExportRows();
+      const fmt = exportFormatEl.value;
+
+      if (fmt === 'csv') {
+        const header = '時間,タイムコード,フレーム,種別,内容';
+        const lines = rows.map(r => {
+          const t = r.time != null ? formatTime(r.time) : '';
+          const tc = r.time != null ? formatTimecode(r.time) : '';
+          const f = r.frame != null ? r.frame : '';
+          const esc = `"${String(r.text).replace(/"/g, '""')}"`;
+          return `${t},${tc},${f},${r.kind},${esc}`;
+        });
+        exportAreaEl.value = [header, ...lines].join('\n');
+        return;
+      }
+
+      if (fmt === 'timecode') {
+        exportAreaEl.value = rows.map(r => {
+          const pos = r.time != null ? `${formatTimecode(r.time)} (${r.frame}F)` : '未割当';
+          return `[${pos}] [${r.kind}] ${r.text}`;
+        }).join('\n');
+        return;
+      }
+
+      // simple
+      exportAreaEl.value = rows.map(r => {
+        const pos = r.time != null ? `${formatTime(r.time)} / ${r.frame}F` : '未割当';
+        return `${pos}\t[${r.kind}]\t${r.text}`;
+      }).join('\n');
+    }
+
+    // イベント登録
+    videoInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (currentVideoUrl) URL.revokeObjectURL(currentVideoUrl);
+      currentVideoUrl = URL.createObjectURL(file);
+      video.src = currentVideoUrl;
+      videoPlaceholder.style.display = 'none';
+      videoName.textContent = file.name;
+      updateReadout();
+    });
+
+    video.addEventListener('timeupdate', updateReadout);
+    video.addEventListener('seeked', updateReadout);
+    video.addEventListener('play', () => playPauseBtn.textContent = '一時停止');
+    video.addEventListener('pause', () => playPauseBtn.textContent = '再生');
+
+    document.getElementById('seekM10').onclick = () => seekFrames(-10);
+    document.getElementById('seekM1').onclick = () => seekFrames(-1);
+    document.getElementById('seekP1').onclick = () => seekFrames(1);
+    document.getElementById('seekP10').onclick = () => seekFrames(10);
+    playPauseBtn.onclick = () => {
+      if (!video.src) return;
+      if (video.paused) video.play();
+      else video.pause();
+    };
+
+    fpsSelect.addEventListener('change', () => {
+      state.fps = parseFloat(fpsSelect.value) || 30;
+      state.telops.forEach(t => { if (t.time != null) t.frame = timeToFrame(t.time); });
+      state.markers.forEach(m => { m.frame = timeToFrame(m.time); });
+      saveState();
+      updateReadout();
+      renderTelops();
+      renderMarkers();
+      renderExport();
+    });
+
+    // タブ切り替え
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'export') renderExport();
+      });
+    });
+
+    filterUnassignedEl.addEventListener('change', renderTelops);
+    exportFormatEl.addEventListener('change', renderExport);
+    includeUnassignedEl.addEventListener('change', renderExport);
+
+    // 種別チップ
+    document.querySelectorAll('#kindChips .chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#kindChips .chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        state.selectedKind = chip.dataset.kind;
+        saveState();
+      });
+    });
+
+    document.getElementById('addMarkerBtn').onclick = () => {
+      const text = markerTextEl.value.trim();
+      if (!text) {
+        showToast('内容を入力してください');
+        return;
+      }
+      const t = video.currentTime || 0;
+      state.markers.push({
+        id: uid(),
+        kind: state.selectedKind,
+        text,
+        time: t,
+        frame: timeToFrame(t)
+      });
+      markerTextEl.value = '';
+      saveState();
+      renderMarkers();
+      renderExport();
+      showToast(`記録: ${timeToFrame(t)} F`);
+    };
+
+    document.getElementById('addTelopBtn').onclick = () => {
+      const text = prompt('追加するテロップ文言を入力');
+      if (text === null) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      state.telops.push({ id: uid(), text: trimmed, time: null, frame: null });
+      saveState();
+      renderTelops();
+      renderExport();
+    };
+
+    // 一括取込モーダル
+    document.getElementById('openImportBtn').onclick = () => {
+      importModal.classList.add('open');
+      updateImportPreview();
+    };
+    document.getElementById('closeImportBtn').onclick = () => importModal.classList.remove('open');
+    importModal.addEventListener('click', (e) => {
+      if (e.target === importModal) importModal.classList.remove('open');
+    });
+    importTextEl.addEventListener('input', updateImportPreview);
+
+    txtFileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        importTextEl.value = String(reader.result || '');
+        updateImportPreview();
+        showToast(`${file.name} を読み込みました`);
+      };
+      reader.readAsText(file, 'UTF-8');
+      txtFileInput.value = '';
+    });
+
+    function runImport(replace) {
+      const lines = parseTelopLines(importTextEl.value);
+      if (lines.length === 0) {
+        showToast('取り込む行がありません');
+        return;
+      }
+      const items = lines.map(text => ({ id: uid(), text, time: null, frame: null }));
+      state.telops = replace ? items : [...state.telops, ...items];
+      saveState();
+      renderTelops();
+      renderExport();
+      importModal.classList.remove('open');
+      showToast(`${items.length}件を取り込みました`);
+    }
+
+    document.getElementById('importAppendBtn').onclick = () => runImport(false);
+    document.getElementById('importReplaceBtn').onclick = () => {
+      if (!confirm('現在のテロップ一覧を置き換えますか？')) return;
+      runImport(true);
+    };
+
+    // 出力コピー・ダウンロード・クリア
+    document.getElementById('copyBtn').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(exportAreaEl.value);
+        showToast('コピーしました');
+      } catch {
+        exportAreaEl.select();
+        document.execCommand('copy');
+        showToast('コピーしました');
+      }
+    };
+
+    document.getElementById('downloadBtn').onclick = () => {
+      const ext = exportFormatEl.value === 'csv' ? 'csv' : 'txt';
+      const blob = new Blob([exportAreaEl.value], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `edit_points.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    document.getElementById('clearAllBtn').onclick = () => {
+      if (!confirm('保存されているテロップと記録をすべて削除しますか？')) return;
+      state.telops = [];
+      state.markers = [];
+      saveState();
+      renderTelops();
+      renderMarkers();
+      renderExport();
+      showToast('全件クリアしました');
+    };
+
+    // 初期化
+    loadState();
+    renderTelops();
+    renderMarkers();
+    renderExport();
+    updateReadout();
+  </script>
+</body>
+</html>
