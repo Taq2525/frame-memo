@@ -43,6 +43,8 @@
     select:focus, input:focus, textarea:focus { border-color: var(--primary); }
     main { max-width: 720px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+    .project-bar { display: flex; flex-direction: column; gap: 8px; }
+    .project-select { width: 100%; min-height: 40px; font-size: 13px; }
     .video-box { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
     video { width: 100%; height: 100%; object-fit: contain; display: block; }
     .video-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 16px; text-align: center; }
@@ -65,10 +67,23 @@
     .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
     .file-label { display: inline-flex; align-items: center; justify-content: center; background: var(--primary); color: #fff; font-weight: 600; font-size: 14px; border-radius: 8px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
     input[type="file"] { display: none; }
+    .timeline-scroll {
+      margin-top: 10px;
+      overflow-x: auto;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .timeline-canvas {
+      display: block;
+      height: 64px;
+      cursor: pointer;
+      touch-action: pan-x;
+    }
     .item-list { display: flex; flex-direction: column; gap: 8px; }
     .item { background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.2); color: #6ee7b7; font-variant-numeric: tabular-nums; }
-    .badge.draft { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
     .muted { color: var(--muted); font-size: 12px; }
     textarea { width: 100%; min-height: 200px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; }
     .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(8px); border-top: 1px solid var(--border); padding: 8px 12px; }
@@ -94,6 +109,20 @@
   </header>
 
   <main>
+    <section class="card project-bar">
+      <div class="row-between">
+        <strong style="font-size: 13px;">動画別プロジェクト</strong>
+        <div class="row">
+          <button id="duplicateProjectBtn" class="ghost small">枠を複製</button>
+          <button id="bindVideoProjectBtn" class="ghost small">現動画に紐づけ</button>
+          <button id="renameProjectBtn" class="ghost small">名前変更</button>
+          <button id="deleteProjectBtn" class="danger small">この枠を削除</button>
+        </div>
+      </div>
+      <select id="projectSelect" class="project-select"></select>
+      <div id="projectMeta" class="muted"></div>
+    </section>
+
     <section class="card">
       <div class="row-between" style="margin-bottom: 8px;">
         <label class="file-label" for="videoInput">MP4動画を選択</label>
@@ -117,6 +146,20 @@
         <button id="playPause" class="primary">再生</button>
         <button id="seekP1">+1F</button>
         <button id="seekP10">+10F</button>
+      </div>
+
+      <div style="margin-top: 12px;">
+        <div class="row-between" style="margin-bottom: 4px;">
+          <span class="muted">タイムライン（1秒目盛り／タップで移動）</span>
+          <div class="row" style="gap: 4px;">
+            <button id="zoomOutBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">−</button>
+            <span id="zoomLabel" class="muted" style="min-width: 34px; text-align: center;">1x</span>
+            <button id="zoomInBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">＋</button>
+          </div>
+        </div>
+        <div id="timelineScroll" class="timeline-scroll">
+          <canvas id="timelineCanvas" class="timeline-canvas"></canvas>
+        </div>
       </div>
     </section>
 
@@ -161,7 +204,7 @@
 
     <section class="card">
       <div class="row-between" style="margin-bottom: 8px;">
-        <strong>EXOプレビュー（CRLF）</strong>
+        <strong>EXOプレビュー（JIS / CR+LF出力）</strong>
         <div class="row">
           <button id="copyExoBtn" class="primary small">コピー</button>
           <button id="downloadExoBtn" class="accent small">.exo保存</button>
@@ -181,16 +224,30 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const STORAGE_KEY = 'cut_exo_memo_v1';
-    let state = {
-      projectName: 'cut_project',
-      fps: 30,
-      draftStart: null,
-      cuts: [],
-      history: [],
-      header: { width: 1920, height: 1080, length: 90, rate: 30, audioRate: 44100, audioCh: 2 },
-      textCfg: { font: 'BIZ UDゴシック', text: 'カット', size: 100, scale: '200.00' }
-    };
+    const STORAGE_KEY_V2 = 'cut_exo_memo_v2';
+    const STORAGE_KEY_V1 = 'cut_exo_memo_v1';
+    const DEFAULT_PROJECT_KEY = '__default__';
+
+    function createEmptyProject(key, name, videoMeta = null) {
+      return {
+        key,
+        name,
+        videoMeta,
+        fps: 30,
+        draftStart: null,
+        cuts: [],
+        history: [],
+        header: { width: 1920, height: 1080, length: 90, rate: 30, audioRate: 44100, audioCh: 2 },
+        textCfg: { font: 'BIZ UDゴシック', text: 'カット', size: 100, scale: '200.00' },
+        updatedAt: Date.now()
+      };
+    }
+
+    let store = { activeKey: DEFAULT_PROJECT_KEY, projects: {} };
+    let currentVideoUrl = null;
+    let currentVideoMeta = null;
+    let timelineZoom = 1;
+    const ZOOM_STEPS = [1, 2, 4, 8, 12];
 
     const video = document.getElementById('video');
     const videoInput = document.getElementById('videoInput');
@@ -200,10 +257,24 @@
     const timeDisplay = document.getElementById('timeDisplay');
     const frameDisplay = document.getElementById('frameDisplay');
     const playPauseBtn = document.getElementById('playPause');
+
+    const projectSelect = document.getElementById('projectSelect');
+    const projectMeta = document.getElementById('projectMeta');
+    const duplicateProjectBtn = document.getElementById('duplicateProjectBtn');
+    const bindVideoProjectBtn = document.getElementById('bindVideoProjectBtn');
+    const renameProjectBtn = document.getElementById('renameProjectBtn');
+    const deleteProjectBtn = document.getElementById('deleteProjectBtn');
+
     const draftInfo = document.getElementById('draftInfo');
     const cutListEl = document.getElementById('cutList');
     const exoArea = document.getElementById('exoArea');
     const toastEl = document.getElementById('toast');
+
+    const timelineScroll = document.getElementById('timelineScroll');
+    const timelineCanvas = document.getElementById('timelineCanvas');
+    const zoomInBtn = document.getElementById('zoomInBtn');
+    const zoomOutBtn = document.getElementById('zoomOutBtn');
+    const zoomLabel = document.getElementById('zoomLabel');
 
     const fields = {
       width: document.getElementById('exoWidth'),
@@ -218,34 +289,103 @@
       scale: document.getElementById('exoScale')
     };
 
+    function uid() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
     function showToast(msg) {
       toastEl.textContent = msg;
       toastEl.classList.add('show');
       clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2000);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
     }
 
-    function saveState() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    function sanitizeFileName(name) {
+      const cleaned = String(name || 'cut_project')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return cleaned || 'cut_project';
     }
 
-    function loadState() {
+    function getCurrentProject() {
+      if (!store.projects[store.activeKey]) {
+        store.projects[store.activeKey] = createEmptyProject(
+          store.activeKey,
+          store.activeKey === DEFAULT_PROJECT_KEY ? '未選択（共通枠）' : store.activeKey
+        );
+      }
+      const p = store.projects[store.activeKey];
+      if (!Array.isArray(p.cuts)) p.cuts = [];
+      if (!Array.isArray(p.history)) p.history = [];
+      if (!p.header) p.header = { width: 1920, height: 1080, length: 90, rate: 30, audioRate: 44100, audioCh: 2 };
+      if (!p.textCfg) p.textCfg = { font: 'BIZ UDゴシック', text: 'カット', size: 100, scale: '200.00' };
+      return p;
+    }
+
+    function saveStore() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          state = { ...state, ...parsed, header: { ...state.header, ...(parsed.header || {}) }, textCfg: { ...state.textCfg, ...(parsed.textCfg || {}) } };
+        getCurrentProject().updatedAt = Date.now();
+        localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(store));
+      } catch (e) {
+        console.warn('保存失敗', e);
+      }
+    }
+
+    function loadStore() {
+      try {
+        const rawV2 = localStorage.getItem(STORAGE_KEY_V2);
+        if (rawV2) {
+          const parsed = JSON.parse(rawV2);
+          if (parsed && parsed.projects && typeof parsed.projects === 'object') {
+            store = {
+              activeKey: parsed.activeKey || DEFAULT_PROJECT_KEY,
+              projects: parsed.projects
+            };
+          }
+        } else {
+          const rawV1 = localStorage.getItem(STORAGE_KEY_V1);
+          const base = createEmptyProject(DEFAULT_PROJECT_KEY, '未選択（v1移行分）');
+          if (rawV1) {
+            const v1 = JSON.parse(rawV1);
+            if (v1.projectName) base.name = v1.projectName;
+            base.fps = v1.fps || 30;
+            base.draftStart = v1.draftStart ?? null;
+            base.cuts = Array.isArray(v1.cuts) ? v1.cuts : [];
+            base.history = Array.isArray(v1.history) ? v1.history : [];
+            base.header = { ...base.header, ...(v1.header || {}) };
+            base.textCfg = { ...base.textCfg, ...(v1.textCfg || {}) };
+          }
+          store.projects[DEFAULT_PROJECT_KEY] = base;
+          store.activeKey = DEFAULT_PROJECT_KEY;
+          saveStore();
         }
-      } catch {}
+      } catch (e) {
+        console.warn('読込失敗', e);
+      }
+      getCurrentProject();
     }
 
-    function pushHistory() {
-      state.history.push(JSON.parse(JSON.stringify(state.cuts)));
-      if (state.history.length > 20) state.history.shift();
+    function buildVideoKey(meta) {
+      return `${meta.name}__${meta.size}`;
     }
 
-    function getFps() { return parseFloat(state.fps) || 30; }
+    function pushHistory(cur) {
+      cur.history.push(JSON.parse(JSON.stringify(cur.cuts)));
+      if (cur.history.length > 20) cur.history.shift();
+    }
+
+    function getFps() { return parseFloat(getCurrentProject().fps) || 30; }
     function timeToFrame1Based(sec) { return Math.max(1, Math.round(Math.max(0, sec) * getFps()) + 1); }
+    function frame1BasedToSec(f) { return Math.max(0, (f - 1) / getFps()); }
+
+    function getTimelineDuration() {
+      const cur = getCurrentProject();
+      if (Number.isFinite(video.duration) && video.duration > 0) return video.duration;
+      const maxEndF = cur.cuts.reduce((acc, c) => Math.max(acc, c.end), Number(cur.header.length) || 90);
+      return Math.max(1, maxEndF / getFps());
+    }
+
     function formatTime(sec) {
       const s = Math.max(0, sec || 0);
       const m = Math.floor(s / 60);
@@ -255,10 +395,100 @@
       return `${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
     }
 
+    function formatSecLabel(sec) {
+      const s = Math.round(sec);
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return m > 0 ? `${m}:${String(r).padStart(2, '0')}` : `${r}s`;
+    }
+
+    function drawTimeline() {
+      const cur = getCurrentProject();
+      const wrapW = Math.max(240, timelineScroll.clientWidth || 320);
+      const totalW = Math.round(wrapW * timelineZoom);
+      const cssH = 64;
+      const dpr = window.devicePixelRatio || 1;
+
+      if (timelineCanvas.width !== Math.round(totalW * dpr) || timelineCanvas.height !== Math.round(cssH * dpr)) {
+        timelineCanvas.width = Math.round(totalW * dpr);
+        timelineCanvas.height = Math.round(cssH * dpr);
+        timelineCanvas.style.width = `${totalW}px`;
+        timelineCanvas.style.height = `${cssH}px`;
+      }
+
+      const ctx = timelineCanvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, totalW, cssH);
+
+      // 背景
+      ctx.fillStyle = '#0b1120';
+      ctx.fillRect(0, 0, totalW, cssH);
+
+      const dur = getTimelineDuration();
+      const pxPerSec = totalW / dur;
+
+      // カット区間の赤帯
+      cur.cuts.forEach(c => {
+        const sSec = frame1BasedToSec(c.start);
+        const eSec = Math.min(dur, frame1BasedToSec(c.end + 1));
+        const x1 = sSec * pxPerSec;
+        const w = Math.max(2, (eSec - sSec) * pxPerSec);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+        ctx.fillRect(x1, 18, w, cssH - 18);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x1 + 0.5, 18.5, Math.max(1, w - 1), cssH - 19);
+      });
+
+      // 1秒ごとの目盛り縦線
+      const labelEverySec = pxPerSec >= 44 ? 1 : pxPerSec >= 22 ? 2 : pxPerSec >= 9 ? 5 : pxPerSec >= 4 ? 10 : 30;
+      const maxSec = Math.ceil(dur);
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textBaseline = 'top';
+
+      for (let s = 0; s <= maxSec; s++) {
+        const x = s * pxPerSec;
+        const isMajor = (s % labelEverySec === 0);
+        ctx.strokeStyle = isMajor ? 'rgba(148, 163, 184, 0.55)' : 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, isMajor ? 0 : 12);
+        ctx.lineTo(x + 0.5, cssH);
+        ctx.stroke();
+
+        if (isMajor) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillText(formatSecLabel(s), x + 3, 2);
+        }
+      }
+
+      // 仮の開始Fマーカー
+      if (cur.draftStart != null) {
+        const dx = frame1BasedToSec(cur.draftStart) * pxPerSec;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(dx, 0);
+        ctx.lineTo(dx, cssH);
+        ctx.stroke();
+      }
+
+      // 現在の再生位置（プレイヘッド）
+      const curT = video.currentTime || 0;
+      const px = Math.min(totalW - 1, Math.max(0, curT * pxPerSec));
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, cssH);
+      ctx.stroke();
+    }
+
     function updateReadout() {
       const t = video.currentTime || 0;
       timeDisplay.textContent = formatTime(t);
       frameDisplay.textContent = `${timeToFrame1Based(t)} F`;
+      drawTimeline();
     }
 
     function seekFrames(delta) {
@@ -269,7 +499,34 @@
       updateReadout();
     }
 
-    // AviUtl EXOのtext=用：UTF-16LEの16進ダンプ（2048バイト=4096桁ゼロ埋め）
+    function seekFromTimelineEvent(e) {
+      if (!video.src) return;
+      const rect = timelineCanvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      video.currentTime = ratio * getTimelineDuration();
+      updateReadout();
+    }
+
+    timelineCanvas.addEventListener('click', seekFromTimelineEvent);
+    zoomInBtn.onclick = () => {
+      const idx = ZOOM_STEPS.indexOf(timelineZoom);
+      if (idx < ZOOM_STEPS.length - 1) {
+        timelineZoom = ZOOM_STEPS[idx + 1];
+        zoomLabel.textContent = `${timelineZoom}x`;
+        drawTimeline();
+      }
+    };
+    zoomOutBtn.onclick = () => {
+      const idx = ZOOM_STEPS.indexOf(timelineZoom);
+      if (idx > 0) {
+        timelineZoom = ZOOM_STEPS[idx - 1];
+        zoomLabel.textContent = `${timelineZoom}x`;
+        drawTimeline();
+      }
+    };
+    window.addEventListener('resize', drawTimeline);
+
     function encodeExoTextHex(str) {
       const s = String(str ?? '');
       const bytes = [];
@@ -282,9 +539,10 @@
     }
 
     function buildExo() {
-      const h = state.header;
-      const tc = state.textCfg;
-      const sorted = [...state.cuts].sort((a, b) => a.start - b.start);
+      const cur = getCurrentProject();
+      const h = cur.header;
+      const tc = cur.textCfg;
+      const sorted = [...cur.cuts].sort((a, b) => a.start - b.start);
       const maxEnd = sorted.reduce((acc, c) => Math.max(acc, c.end), Number(h.length) || 90);
       const lengthVal = Math.max(Number(h.length) || 0, maxEnd);
       const textHex = encodeExoTextHex(tc.text);
@@ -344,14 +602,34 @@
       return lines.join('\r\n') + '\r\n';
     }
 
+    function renderProjectBar() {
+      const cur = getCurrentProject();
+      const list = Object.values(store.projects).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      projectSelect.innerHTML = '';
+      list.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.key;
+        opt.textContent = `${p.name}（カット:${(p.cuts || []).length}件）`;
+        projectSelect.appendChild(opt);
+      });
+      projectSelect.value = cur.key;
+      if (cur.videoMeta) {
+        const mb = (cur.videoMeta.size / (1024 * 1024)).toFixed(1);
+        projectMeta.textContent = `紐づき動画: ${cur.videoMeta.name} (${mb} MB) — 保存名: ${sanitizeFileName(cur.name)}_layer3.exo`;
+      } else {
+        projectMeta.textContent = `動画未紐づけ — 保存名: ${sanitizeFileName(cur.name)}_layer3.exo`;
+      }
+    }
+
     function renderCuts() {
-      draftInfo.textContent = state.draftStart != null ? `開始フレーム：${state.draftStart} F（終了Fを押して確定）` : '開始フレーム：未設定';
+      const cur = getCurrentProject();
+      draftInfo.textContent = cur.draftStart != null ? `開始フレーム：${cur.draftStart} F（終了Fを押して確定）` : '開始フレーム：未設定';
       cutListEl.innerHTML = '';
-      if (!state.cuts.length) {
+      if (!cur.cuts.length) {
         cutListEl.innerHTML = '<div class="muted" style="text-align:center; padding:10px 0;">カット区間はまだありません。</div>';
         return;
       }
-      state.cuts.forEach((c, i) => {
+      cur.cuts.forEach((c, i) => {
         const div = document.createElement('div');
         div.className = 'item';
         const top = document.createElement('div');
@@ -359,13 +637,19 @@
         const badge = document.createElement('span');
         badge.className = 'badge';
         badge.textContent = `#${i + 1}  ${c.start}F 〜 ${c.end}F（layer=3）`;
+        badge.style.cursor = 'pointer';
+        badge.onclick = () => {
+          if (!video.src) return;
+          video.currentTime = frame1BasedToSec(c.start);
+          updateReadout();
+        };
         const del = document.createElement('button');
         del.className = 'danger small';
         del.textContent = '削除';
         del.onclick = () => {
-          pushHistory();
-          state.cuts.splice(i, 1);
-          saveState();
+          pushHistory(cur);
+          cur.cuts.splice(i, 1);
+          saveStore();
           renderAll();
           showToast('区間を削除しました');
         };
@@ -377,56 +661,163 @@
     }
 
     function syncInputs() {
-      fpsSelect.value = String(state.fps || 30);
-      fields.width.value = state.header.width;
-      fields.height.value = state.header.height;
-      fields.length.value = state.header.length;
-      fields.rate.value = state.header.rate;
-      fields.audioRate.value = state.header.audioRate;
-      fields.audioCh.value = state.header.audioCh;
-      fields.font.value = state.textCfg.font;
-      fields.text.value = state.textCfg.text;
-      fields.size.value = state.textCfg.size;
-      fields.scale.value = state.textCfg.scale;
+      const cur = getCurrentProject();
+      fpsSelect.value = String(cur.fps || 30);
+      fields.width.value = cur.header.width;
+      fields.height.value = cur.header.height;
+      fields.length.value = cur.header.length;
+      fields.rate.value = cur.header.rate;
+      fields.audioRate.value = cur.header.audioRate;
+      fields.audioCh.value = cur.header.audioCh;
+      fields.font.value = cur.textCfg.font;
+      fields.text.value = cur.textCfg.text;
+      fields.size.value = cur.textCfg.size;
+      fields.scale.value = cur.textCfg.scale;
     }
 
     function renderAll() {
+      renderProjectBar();
       syncInputs();
       renderCuts();
       exoArea.value = buildExo();
       updateReadout();
     }
 
+    projectSelect.addEventListener('change', () => {
+      store.activeKey = projectSelect.value;
+      saveStore();
+      renderAll();
+      showToast('プロジェクトを切り替えました');
+    });
+
+    duplicateProjectBtn.addEventListener('click', () => {
+      const cur = getCurrentProject();
+      const copyKey = `copy_${uid()}`;
+      store.projects[copyKey] = {
+        ...JSON.parse(JSON.stringify(cur)),
+        key: copyKey,
+        name: `${cur.name} (複製)`,
+        videoMeta: null,
+        updatedAt: Date.now()
+      };
+      store.activeKey = copyKey;
+      saveStore();
+      renderAll();
+      showToast('枠を複製しました');
+    });
+
+    bindVideoProjectBtn.addEventListener('click', () => {
+      if (!currentVideoMeta) {
+        showToast('先にMP4動画を選択してください');
+        return;
+      }
+      const cur = getCurrentProject();
+      const targetKey = buildVideoKey(currentVideoMeta);
+      if (targetKey === cur.key) {
+        cur.videoMeta = { ...currentVideoMeta };
+        saveStore();
+        renderProjectBar();
+        showToast('現在の動画に紐づけ済みです');
+        return;
+      }
+      if (store.projects[targetKey] && !confirm(`「${currentVideoMeta.name}」には既存の枠があります。現在の内容で上書きしますか？`)) {
+        return;
+      }
+      const oldKey = cur.key;
+      store.projects[targetKey] = {
+        ...JSON.parse(JSON.stringify(cur)),
+        key: targetKey,
+        name: currentVideoMeta.name.replace(/\.[^.]+$/, ''),
+        videoMeta: { ...currentVideoMeta },
+        updatedAt: Date.now()
+      };
+      if (oldKey !== DEFAULT_PROJECT_KEY) delete store.projects[oldKey];
+      store.activeKey = targetKey;
+      saveStore();
+      renderAll();
+      showToast(`「${currentVideoMeta.name}」に紐づけました`);
+    });
+
+    renameProjectBtn.addEventListener('click', () => {
+      const cur = getCurrentProject();
+      const next = prompt('プロジェクト名を変更', cur.name);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed) return;
+      cur.name = trimmed;
+      saveStore();
+      renderAll();
+      showToast('名前を変更しました');
+    });
+
+    deleteProjectBtn.addEventListener('click', () => {
+      const cur = getCurrentProject();
+      if (!confirm(`「${cur.name}」の記録枠を削除しますか？`)) return;
+      delete store.projects[cur.key];
+      const remaining = Object.keys(store.projects);
+      store.activeKey = remaining[0] || DEFAULT_PROJECT_KEY;
+      getCurrentProject();
+      saveStore();
+      renderAll();
+      showToast('枠を削除しました');
+    });
+
     Object.entries(fields).forEach(([k, el]) => {
       el.addEventListener('input', () => {
-        if (k in state.header) state.header[k] = el.value;
-        else state.textCfg[k] = el.value;
-        saveState();
+        const cur = getCurrentProject();
+        if (k in cur.header) cur.header[k] = el.value;
+        else cur.textCfg[k] = el.value;
+        saveStore();
         exoArea.value = buildExo();
+        drawTimeline();
       });
     });
 
     fpsSelect.addEventListener('change', () => {
-      state.fps = parseFloat(fpsSelect.value) || 30;
-      state.header.rate = Math.round(state.fps);
-      saveState();
+      const cur = getCurrentProject();
+      cur.fps = parseFloat(fpsSelect.value) || 30;
+      cur.header.rate = Math.round(cur.fps);
+      saveStore();
       renderAll();
     });
 
     videoInput.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
-      if (video.src) URL.revokeObjectURL(video.src);
-      video.src = URL.createObjectURL(f);
+      currentVideoMeta = { name: f.name, size: f.size, lastModified: f.lastModified };
+      if (currentVideoUrl) URL.revokeObjectURL(currentVideoUrl);
+      currentVideoUrl = URL.createObjectURL(f);
+      video.pause();
+      video.src = currentVideoUrl;
       video.load();
       videoPlaceholder.style.display = 'none';
       videoName.textContent = f.name;
-      state.projectName = f.name.replace(/\.[^.]+$/, '');
-      saveState();
+
+      const key = buildVideoKey(currentVideoMeta);
+      if (!store.projects[key]) {
+        store.projects[key] = createEmptyProject(key, f.name.replace(/\.[^.]+$/, ''), { ...currentVideoMeta });
+      } else if (!store.projects[key].videoMeta) {
+        store.projects[key].videoMeta = { ...currentVideoMeta };
+      }
+      store.activeKey = key;
+      saveStore();
+      renderAll();
       e.target.value = '';
+      showToast(`読込: ${f.name}`);
     });
 
+    video.addEventListener('loadedmetadata', () => {
+      const cur = getCurrentProject();
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        cur.header.length = Math.max(1, Math.round(video.duration * getFps()));
+        saveStore();
+        syncInputs();
+        exoArea.value = buildExo();
+      }
+      drawTimeline();
+    });
     video.addEventListener('timeupdate', updateReadout);
+    video.addEventListener('seeked', updateReadout);
     video.addEventListener('play', () => { playPauseBtn.textContent = '一時停止'; });
     video.addEventListener('pause', () => { playPauseBtn.textContent = '再生'; updateReadout(); });
     playPauseBtn.onclick = () => { if (video.src) (video.paused ? video.play() : video.pause()); };
@@ -436,53 +827,59 @@
     document.getElementById('seekP10').onclick = () => seekFrames(10);
 
     document.getElementById('markStartBtn').onclick = () => {
-      state.draftStart = timeToFrame1Based(video.currentTime || 0);
-      saveState();
+      const cur = getCurrentProject();
+      cur.draftStart = timeToFrame1Based(video.currentTime || 0);
+      saveStore();
       renderCuts();
-      showToast(`開始F: ${state.draftStart}`);
+      drawTimeline();
+      showToast(`開始F: ${cur.draftStart}`);
     };
 
     document.getElementById('markEndBtn').onclick = () => {
+      const cur = getCurrentProject();
       const endF = timeToFrame1Based(video.currentTime || 0);
-      const startF = state.draftStart != null ? state.draftStart : endF;
+      const startF = cur.draftStart != null ? cur.draftStart : endF;
       const s = Math.min(startF, endF);
       const e = Math.max(startF, endF);
-      pushHistory();
-      state.cuts.push({ start: s, end: e });
-      state.draftStart = null;
-      saveState();
+      pushHistory(cur);
+      cur.cuts.push({ start: s, end: e });
+      cur.draftStart = null;
+      saveStore();
       renderAll();
       showToast(`確定: ${s}F 〜 ${e}F`);
     };
 
     document.getElementById('addManualCut').onclick = () => {
+      const cur = getCurrentProject();
       const s = parseInt(document.getElementById('manualStart').value, 10);
       const e = parseInt(document.getElementById('manualEnd').value, 10);
       if (!Number.isFinite(s) || !Number.isFinite(e) || s < 1 || e < s) {
         showToast('開始F・終了Fを正しく入力してください');
         return;
       }
-      pushHistory();
-      state.cuts.push({ start: s, end: e });
-      saveState();
+      pushHistory(cur);
+      cur.cuts.push({ start: s, end: e });
+      saveStore();
       renderAll();
       showToast(`追加: ${s}F 〜 ${e}F`);
     };
 
     document.getElementById('undoBtn').onclick = () => {
-      if (!state.history.length) return;
-      state.cuts = state.history.pop();
-      saveState();
+      const cur = getCurrentProject();
+      if (!cur.history.length) return;
+      cur.cuts = cur.history.pop();
+      saveStore();
       renderAll();
       showToast('元に戻しました');
     };
 
     document.getElementById('clearCutsBtn').onclick = () => {
-      if (!state.cuts.length) return;
-      pushHistory();
-      state.cuts = [];
-      state.draftStart = null;
-      saveState();
+      const cur = getCurrentProject();
+      if (!cur.cuts.length) return;
+      pushHistory(cur);
+      cur.cuts = [];
+      cur.draftStart = null;
+      saveStore();
       renderAll();
       showToast('全消去しました');
     };
@@ -492,18 +889,74 @@
       catch { exoArea.select(); document.execCommand('copy'); showToast('コピーしました'); }
     };
 
+    // ISO-2022-JP (JIS) エンコーダ（CR+LF維持）
+    function encodeIso2022JpBytes(str) {
+      const s = String(str ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const out = [];
+      let mode = 'ascii';
+
+      const toAscii = () => {
+        if (mode !== 'ascii') { out.push(0x1b, 0x28, 0x42); mode = 'ascii'; }
+      };
+      const toKanji = () => {
+        if (mode !== 'kanji') { out.push(0x1b, 0x24, 0x42); mode = 'kanji'; }
+      };
+
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        const code = ch.charCodeAt(0);
+        if (code === 0x0a) { toAscii(); out.push(0x0d, 0x0a); continue; }
+        if (code <= 0x7f) { toAscii(); out.push(code); continue; }
+        const jisPair = unicodeToJis0208(ch);
+        if (jisPair) { toKanji(); out.push(jisPair[0], jisPair[1]); }
+        else { toAscii(); out.push(0x3f); }
+      }
+      toAscii();
+      return new Uint8Array(out);
+    }
+
+    let jisLookupCache = null;
+    function unicodeToJis0208(ch) {
+      if (!jisLookupCache && typeof TextDecoder !== 'undefined') {
+        try {
+          const dec = new TextDecoder('iso-2022-jp');
+          jisLookupCache = new Map();
+          const ranges = [[1, 8], [16, 84]];
+          for (const [kStart, kEnd] of ranges) {
+            for (let ku = kStart; ku <= kEnd; ku++) {
+              for (let ten = 1; ten <= 94; ten++) {
+                const b1 = 0x20 + ku;
+                const b2 = 0x20 + ten;
+                const bytes = new Uint8Array([0x1b, 0x24, 0x42, b1, b2, 0x1b, 0x28, 0x42]);
+                const decoded = dec.decode(bytes);
+                if (decoded && decoded.length === 1 && decoded.charCodeAt(0) !== 0xfffd) {
+                  if (!jisLookupCache.has(decoded)) jisLookupCache.set(decoded, [b1, b2]);
+                }
+              }
+            }
+          }
+        } catch {
+          jisLookupCache = new Map();
+        }
+      }
+      return jisLookupCache ? jisLookupCache.get(ch) || null : null;
+    }
+
     document.getElementById('downloadExoBtn').onclick = () => {
-      const safeName = String(state.projectName || 'cut_project').replace(/[\\/:*?"<>|]/g, '_');
-      const blob = new Blob([exoArea.value], { type: 'application/octet-stream' });
+      const cur = getCurrentProject();
+      const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
+      const jisBytes = encodeIso2022JpBytes(exoArea.value);
+      const blob = new Blob([jisBytes], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `${safeName}_layer3.exo`;
       a.click();
       URL.revokeObjectURL(url);
+      showToast(`保存: ${safeName}_layer3.exo (JIS / CR+LF)`);
     };
 
-    loadState();
+    loadStore();
     renderAll();
   </script>
 </body>
