@@ -91,7 +91,7 @@
     .toast { position: fixed; bottom: 74px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid var(--accent); color: var(--text); padding: 8px 14px; border-radius: 999px; font-size: 13px; z-index: 60; display: none; box-shadow: 0 8px 20px rgba(0,0,0,0.45); }
     .toast.show { display: block; }
   </style>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script id="gisScript" src="https://accounts.google.com/gsi/client" async defer onerror="window.__gisLoadFailed = true;"></script>
 </head>
 <body>
   <header>
@@ -154,7 +154,7 @@
           <span class="muted">タイムライン（1秒目盛り／タップで移動）</span>
           <div class="row" style="gap: 4px;">
             <button id="zoomOutBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">−</button>
-            <span id="zoomLabel" class="muted" style="min-width: 34px; text-align: center;">1x</span>
+            <span id="zoomLabel" class="muted" style="min-width: 34px; text-align: center;">12x</span>
             <button id="zoomInBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">＋</button>
           </div>
         </div>
@@ -252,7 +252,7 @@
     let store = { activeKey: DEFAULT_PROJECT_KEY, projects: {} };
     let currentVideoUrl = null;
     let currentVideoMeta = null;
-    let timelineZoom = 1;
+    let timelineZoom = 12;
     const ZOOM_STEPS = [1, 2, 4, 8, 12];
 
     const video = document.getElementById('video');
@@ -304,6 +304,21 @@
       toastEl.classList.add('show');
       clearTimeout(showToast._t);
       showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+    }
+
+    function formatTimestamp(date = new Date()) {
+      const y = date.getFullYear();
+      const mo = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      const h = String(date.getHours()).padStart(2, '0');
+      const mi = String(date.getMinutes()).padStart(2, '0');
+      const s = String(date.getSeconds()).padStart(2, '0');
+      return `${y}${mo}${d}_${h}${mi}${s}`;
+    }
+
+    function buildExportFileName(cur) {
+      const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
+      return `${safeName}_${formatTimestamp()}_layer3.exo`;
     }
 
     function sanitizeFileName(name) {
@@ -507,10 +522,12 @@
 
     function seekFromTimelineEvent(e) {
       if (!video.src) return;
+      const dur = getTimelineDuration();
+      if (!Number.isFinite(dur) || dur <= 0) return;
       const rect = timelineCanvas.getBoundingClientRect();
       const clientX = e.touches ? e.touches[0].clientX : e.clientX;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      video.currentTime = ratio * getTimelineDuration();
+      video.currentTime = ratio * dur;
       updateReadout();
     }
 
@@ -621,9 +638,9 @@
       projectSelect.value = cur.key;
       if (cur.videoMeta) {
         const mb = (cur.videoMeta.size / (1024 * 1024)).toFixed(1);
-        projectMeta.textContent = `紐づき動画: ${cur.videoMeta.name} (${mb} MB) — 保存名: ${sanitizeFileName(cur.name)}_layer3.exo`;
+        projectMeta.textContent = `紐づき動画: ${cur.videoMeta.name} (${mb} MB) — 保存名: ${sanitizeFileName(cur.name)}_YYYYMMDD_HHMMSS_layer3.exo`;
       } else {
-        projectMeta.textContent = `動画未紐づけ — 保存名: ${sanitizeFileName(cur.name)}_layer3.exo`;
+        projectMeta.textContent = `動画未紐づけ — 保存名: ${sanitizeFileName(cur.name)}_YYYYMMDD_HHMMSS_layer3.exo`;
       }
     }
 
@@ -957,16 +974,16 @@
 
     document.getElementById('downloadExoBtn').onclick = () => {
       const cur = getCurrentProject();
-      const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
+      const fileName = buildExportFileName(cur);
       const sjisBytes = encodeShiftJisBytes(exoArea.value);
       const blob = new Blob([sjisBytes], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${safeName}_layer3.exo`;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
-      showToast(`保存: ${safeName}_layer3.exo (Shift_JIS / CR+LF)`);
+      showToast(`保存: ${fileName} (Shift_JIS / CR+LF)`);
     };
 
 
@@ -988,8 +1005,21 @@
       localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, driveFolderIdInput.value.trim());
     });
 
+    function normalizeDriveFolderId(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      const m = s.match(/folders\/([a-zA-Z0-9_-]+)/);
+      if (m) return m[1];
+      return s.split(/[?#]/)[0].trim();
+    }
+
     function getDriveFolderId() {
-      return (driveFolderIdInput.value || '').trim();
+      const normalized = normalizeDriveFolderId(driveFolderIdInput.value || '');
+      if (normalized !== driveFolderIdInput.value) {
+        driveFolderIdInput.value = normalized;
+        localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, normalized);
+      }
+      return normalized;
     }
 
     function requestDriveToken() {
@@ -998,8 +1028,8 @@
           resolve(driveAccessToken);
           return;
         }
-        if (!window.google || !google.accounts || !google.accounts.oauth2) {
-          reject(new Error('Google認証スクリプトがまだ読み込まれていません。通信を確認して再試行してください。'));
+        if (window.__gisLoadFailed || !window.google || !google.accounts || !google.accounts.oauth2) {
+          reject(new Error('Google認証スクリプトを読み込めません。広告ブロッカーや通信状態を確認して再試行してください。'));
           return;
         }
         if (!driveTokenClient) {
@@ -1089,8 +1119,7 @@
 
     saveDriveBtn.onclick = async () => {
       const cur = getCurrentProject();
-      const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
-      const fileName = `${safeName}_layer3.exo`;
+      const fileName = buildExportFileName(cur);
       const sjisBytes = encodeShiftJisBytes(exoArea.value);
       const folderId = getDriveFolderId();
 
