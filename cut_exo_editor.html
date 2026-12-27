@@ -91,6 +91,7 @@
     .toast { position: fixed; bottom: 74px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid var(--accent); color: var(--text); padding: 8px 14px; border-radius: 999px; font-size: 13px; z-index: 60; display: none; box-shadow: 0 8px 20px rgba(0,0,0,0.45); }
     .toast.show { display: block; }
   </style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <header>
@@ -207,8 +208,13 @@
         <strong>EXOプレビュー（Shift_JIS / CR+LF出力）</strong>
         <div class="row">
           <button id="copyExoBtn" class="primary small">コピー</button>
+          <button id="saveDriveBtn" class="primary small">Driveに保存</button>
           <button id="downloadExoBtn" class="accent small">.exo保存</button>
         </div>
+      </div>
+      <div class="grid-2" style="margin-bottom: 8px;">
+        <label class="field">DriveフォルダID（任意・上書き保存対応）<input id="driveFolderId" type="text" placeholder="未指定ならマイドライブ直下" /></label>
+        <label class="field">Googleアカウント状態<input id="driveStatusInput" type="text" value="未認証（保存時にログイン）" readonly /></label>
       </div>
       <textarea id="exoArea" readonly></textarea>
     </section>
@@ -961,6 +967,146 @@
       a.click();
       URL.revokeObjectURL(url);
       showToast(`保存: ${safeName}_layer3.exo (Shift_JIS / CR+LF)`);
+    };
+
+
+    const DRIVE_CLIENT_ID = '824800003820-15eb6ivpesjr0516bcsb0iod6oo5htvn.apps.googleusercontent.com';
+    const DEFAULT_DRIVE_FOLDER_ID = '1K1elyuqqV5nJGAzf6ecqLY81qFEI1Llp';
+    const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+    const DRIVE_FOLDER_STORAGE_KEY = 'cut_exo_drive_folder_v1';
+
+    const saveDriveBtn = document.getElementById('saveDriveBtn');
+    const driveFolderIdInput = document.getElementById('driveFolderId');
+    const driveStatusInput = document.getElementById('driveStatusInput');
+
+    let driveTokenClient = null;
+    let driveAccessToken = null;
+    let driveTokenExpiresAt = 0;
+
+    driveFolderIdInput.value = localStorage.getItem(DRIVE_FOLDER_STORAGE_KEY) || DEFAULT_DRIVE_FOLDER_ID;
+    driveFolderIdInput.addEventListener('input', () => {
+      localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, driveFolderIdInput.value.trim());
+    });
+
+    function getDriveFolderId() {
+      return (driveFolderIdInput.value || '').trim();
+    }
+
+    function requestDriveToken() {
+      return new Promise((resolve, reject) => {
+        if (driveAccessToken && Date.now() < driveTokenExpiresAt - 15000) {
+          resolve(driveAccessToken);
+          return;
+        }
+        if (!window.google || !google.accounts || !google.accounts.oauth2) {
+          reject(new Error('Google認証スクリプトがまだ読み込まれていません。通信を確認して再試行してください。'));
+          return;
+        }
+        if (!driveTokenClient) {
+          driveTokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: DRIVE_CLIENT_ID,
+            scope: DRIVE_SCOPE,
+            callback: (resp) => {
+              if (resp && resp.access_token) {
+                driveAccessToken = resp.access_token;
+                driveTokenExpiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+                driveStatusInput.value = '認証済み（有効）';
+                resolve(driveAccessToken);
+              } else {
+                reject(new Error(resp?.error || 'Google認証がキャンセルされました'));
+              }
+            }
+          });
+        }
+        driveTokenClient.requestAccessToken({ prompt: driveAccessToken ? '' : 'consent' });
+      });
+    }
+
+    async function findExistingDriveFile(token, fileName, folderId) {
+      const escapedName = fileName.replace(/'/g, "\\'");
+      const parts = [`name = '${escapedName}'`, 'trashed = false'];
+      if (folderId) parts.push(`'${folderId}' in parents`);
+      const q = encodeURIComponent(parts.join(' and '));
+      const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error(`Drive検索失敗 (${res.status})`);
+      const data = await res.json();
+      return (data.files && data.files[0]) ? data.files[0].id : null;
+    }
+
+    async function uploadExoToDrive(fileName, sjisBytes, folderId) {
+      const token = await requestDriveToken();
+      const existingId = await findExistingDriveFile(token, fileName, folderId);
+
+      if (existingId) {
+        const res = await fetch(
+          `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=media`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream'
+            },
+            body: sjisBytes
+          }
+        );
+        if (!res.ok) throw new Error(`Drive上書き失敗 (${res.status})`);
+        return await res.json();
+      }
+
+      const boundary = 'exo_boundary_' + Date.now().toString(16);
+      const metadata = { name: fileName, mimeType: 'application/octet-stream' };
+      if (folderId) metadata.parents = [folderId];
+
+      const encoder = new TextEncoder();
+      const part1 = encoder.encode(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+        `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
+      );
+      const part3 = encoder.encode(`\r\n--${boundary}--\r\n`);
+
+      const body = new Uint8Array(part1.length + sjisBytes.length + part3.length);
+      body.set(part1, 0);
+      body.set(sjisBytes, part1.length);
+      body.set(part3, part1.length + sjisBytes.length);
+
+      const res = await fetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`
+          },
+          body
+        }
+      );
+      if (!res.ok) throw new Error(`Drive作成失敗 (${res.status})`);
+      return await res.json();
+    }
+
+    saveDriveBtn.onclick = async () => {
+      const cur = getCurrentProject();
+      const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
+      const fileName = `${safeName}_layer3.exo`;
+      const sjisBytes = encodeShiftJisBytes(exoArea.value);
+      const folderId = getDriveFolderId();
+
+      saveDriveBtn.disabled = true;
+      driveStatusInput.value = 'アップロード中...';
+      try {
+        await uploadExoToDrive(fileName, sjisBytes, folderId);
+        driveStatusInput.value = '保存完了（Drive反映済）';
+        showToast(`Drive保存完了: ${fileName}`);
+      } catch (err) {
+        console.error(err);
+        driveStatusInput.value = '保存エラー';
+        showToast(err?.message || 'Drive保存に失敗しました');
+      } finally {
+        saveDriveBtn.disabled = false;
+      }
     };
 
     loadStore();
