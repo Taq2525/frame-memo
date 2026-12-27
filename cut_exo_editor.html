@@ -204,7 +204,7 @@
 
     <section class="card">
       <div class="row-between" style="margin-bottom: 8px;">
-        <strong>EXOプレビュー（JIS / CR+LF出力）</strong>
+        <strong>EXOプレビュー（Shift_JIS / CR+LF出力）</strong>
         <div class="row">
           <button id="copyExoBtn" class="primary small">コピー</button>
           <button id="downloadExoBtn" class="accent small">.exo保存</button>
@@ -889,71 +889,78 @@
       catch { exoArea.select(); document.execCommand('copy'); showToast('コピーしました'); }
     };
 
-    // ISO-2022-JP (JIS) エンコーダ（CR+LF維持）
-    function encodeIso2022JpBytes(str) {
-      const s = String(str ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      const out = [];
-      let mode = 'ascii';
+    // Shift_JIS (CP932) エンコーダ（CR+LF維持）
+    let sjisLookupCache = null;
+    function buildSjisLookup() {
+      if (sjisLookupCache) return sjisLookupCache;
+      sjisLookupCache = new Map();
+      if (typeof TextDecoder === 'undefined') return sjisLookupCache;
+      try {
+        const dec = new TextDecoder('shift_jis');
+        // 半角カナ (0xA1-0xDF)
+        for (let b = 0xa1; b <= 0xdf; b++) {
+          const decoded = dec.decode(new Uint8Array([b]));
+          if (decoded && decoded.length === 1 && decoded.charCodeAt(0) !== 0xfffd) {
+            if (!sjisLookupCache.has(decoded)) sjisLookupCache.set(decoded, [b]);
+          }
+        }
+        // 全角2バイト (第1バイト 0x81-0x9F, 0xE0-0xFC / 第2バイト 0x40-0x7E, 0x80-0xFC)
+        const leadRanges = [[0x81, 0x9f], [0xe0, 0xfc]];
+        for (const [lStart, lEnd] of leadRanges) {
+          for (let lead = lStart; lead <= lEnd; lead++) {
+            for (let trail = 0x40; trail <= 0xfc; trail++) {
+              if (trail === 0x7f) continue;
+              const decoded = dec.decode(new Uint8Array([lead, trail]));
+              if (decoded && decoded.length === 1 && decoded.charCodeAt(0) !== 0xfffd) {
+                if (!sjisLookupCache.has(decoded)) sjisLookupCache.set(decoded, [lead, trail]);
+              }
+            }
+          }
+        }
+      } catch {
+        sjisLookupCache = new Map();
+      }
+      return sjisLookupCache;
+    }
 
-      const toAscii = () => {
-        if (mode !== 'ascii') { out.push(0x1b, 0x28, 0x42); mode = 'ascii'; }
-      };
-      const toKanji = () => {
-        if (mode !== 'kanji') { out.push(0x1b, 0x24, 0x42); mode = 'kanji'; }
-      };
+    function encodeShiftJisBytes(str) {
+      const s = String(str ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const lookup = buildSjisLookup();
+      const out = [];
 
       for (let i = 0; i < s.length; i++) {
         const ch = s[i];
         const code = ch.charCodeAt(0);
-        if (code === 0x0a) { toAscii(); out.push(0x0d, 0x0a); continue; }
-        if (code <= 0x7f) { toAscii(); out.push(code); continue; }
-        const jisPair = unicodeToJis0208(ch);
-        if (jisPair) { toKanji(); out.push(jisPair[0], jisPair[1]); }
-        else { toAscii(); out.push(0x3f); }
-      }
-      toAscii();
-      return new Uint8Array(out);
-    }
-
-    let jisLookupCache = null;
-    function unicodeToJis0208(ch) {
-      if (!jisLookupCache && typeof TextDecoder !== 'undefined') {
-        try {
-          const dec = new TextDecoder('iso-2022-jp');
-          jisLookupCache = new Map();
-          const ranges = [[1, 8], [16, 84]];
-          for (const [kStart, kEnd] of ranges) {
-            for (let ku = kStart; ku <= kEnd; ku++) {
-              for (let ten = 1; ten <= 94; ten++) {
-                const b1 = 0x20 + ku;
-                const b2 = 0x20 + ten;
-                const bytes = new Uint8Array([0x1b, 0x24, 0x42, b1, b2, 0x1b, 0x28, 0x42]);
-                const decoded = dec.decode(bytes);
-                if (decoded && decoded.length === 1 && decoded.charCodeAt(0) !== 0xfffd) {
-                  if (!jisLookupCache.has(decoded)) jisLookupCache.set(decoded, [b1, b2]);
-                }
-              }
-            }
-          }
-        } catch {
-          jisLookupCache = new Map();
+        if (code === 0x0a) {
+          out.push(0x0d, 0x0a); // CR+LF
+          continue;
+        }
+        if (code <= 0x7f) {
+          out.push(code);
+          continue;
+        }
+        const pair = lookup.get(ch);
+        if (pair) {
+          out.push(...pair);
+        } else {
+          out.push(0x3f); // '?'
         }
       }
-      return jisLookupCache ? jisLookupCache.get(ch) || null : null;
+      return new Uint8Array(out);
     }
 
     document.getElementById('downloadExoBtn').onclick = () => {
       const cur = getCurrentProject();
       const safeName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'cut_project');
-      const jisBytes = encodeIso2022JpBytes(exoArea.value);
-      const blob = new Blob([jisBytes], { type: 'application/octet-stream' });
+      const sjisBytes = encodeShiftJisBytes(exoArea.value);
+      const blob = new Blob([sjisBytes], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `${safeName}_layer3.exo`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast(`保存: ${safeName}_layer3.exo (JIS / CR+LF)`);
+      showToast(`保存: ${safeName}_layer3.exo (Shift_JIS / CR+LF)`);
     };
 
     loadStore();
