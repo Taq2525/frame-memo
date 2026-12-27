@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>動画カット区間メモ（AviUtl EXO出力）</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --border: #334155;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.4;
+      padding-bottom: 104px;
+    }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(15, 23, 42, 0.94); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fps-wrap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+    select, input[type="text"], input[type="number"], textarea {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 14px; outline: none;
+    }
+    select:focus, input:focus, textarea:focus { border-color: var(--primary); }
+    main { max-width: 720px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+    .video-box { position: relative; width: 100%; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+    video { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .video-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 16px; text-align: center; }
+    .time-readout { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; padding: 8px 10px; background: #0b1120; border-radius: 8px; font-variant-numeric: tabular-nums; }
+    .time-main { font-size: 20px; font-weight: 700; }
+    .frame-main { font-size: 15px; font-weight: 600; color: var(--accent); }
+    .seek-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
+    button { border: none; border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; color: var(--text); background: var(--surface-2); cursor: pointer; min-height: 44px; touch-action: manipulation; }
+    button:active { transform: scale(0.97); }
+    button.primary { background: var(--primary); }
+    button.accent { background: var(--accent); color: #052e16; }
+    button.warn { background: var(--warn); color: #0f172a; }
+    button.danger { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+    button.small { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    .file-label { display: inline-flex; align-items: center; justify-content: center; background: var(--primary); color: #fff; font-weight: 600; font-size: 14px; border-radius: 8px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+    input[type="file"] { display: none; }
+    .item-list { display: flex; flex-direction: column; gap: 8px; }
+    .item { background: #0b1120; border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.2); color: #6ee7b7; font-variant-numeric: tabular-nums; }
+    .badge.draft { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+    .muted { color: var(--muted); font-size: 12px; }
+    textarea { width: 100%; min-height: 200px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; }
+    .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(8px); border-top: 1px solid var(--border); padding: 8px 12px; }
+    .dock-inner { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .toast { position: fixed; bottom: 74px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid var(--accent); color: var(--text); padding: 8px 14px; border-radius: 999px; font-size: 13px; z-index: 60; display: none; box-shadow: 0 8px 20px rgba(0,0,0,0.45); }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>カット区間メモ（EXO出力）</h1>
+    <div class="fps-wrap">
+      <label for="fpsSelect">FPS</label>
+      <select id="fpsSelect">
+        <option value="24">24</option>
+        <option value="25">25</option>
+        <option value="29.97">29.97</option>
+        <option value="30" selected>30</option>
+        <option value="59.94">59.94</option>
+        <option value="60">60</option>
+      </select>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="row-between" style="margin-bottom: 8px;">
+        <label class="file-label" for="videoInput">MP4動画を選択</label>
+        <input id="videoInput" type="file" accept="video/mp4,video/*" />
+        <span id="videoName" class="muted">未選択（端末内のみで再生）</span>
+      </div>
+      <div class="video-box">
+        <video id="video" playsinline controls></video>
+        <div id="videoPlaceholder" class="video-placeholder">
+          <div>「MP4動画を選択」から動画を選んでください</div>
+          <div>カット区間（開始F〜終了F）を記録してレイヤー3のEXOを出力します</div>
+        </div>
+      </div>
+      <div class="time-readout">
+        <span id="timeDisplay" class="time-main">00:00.000</span>
+        <span id="frameDisplay" class="frame-main">0 F</span>
+      </div>
+      <div class="seek-grid">
+        <button id="seekM10">-10F</button>
+        <button id="seekM1">-1F</button>
+        <button id="playPause" class="primary">再生</button>
+        <button id="seekP1">+1F</button>
+        <button id="seekP10">+10F</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row-between" style="margin-bottom: 8px;">
+        <strong>カット区間一覧（レイヤー3に出力）</strong>
+        <div class="row">
+          <button id="undoBtn" class="ghost small">Undo</button>
+          <button id="clearCutsBtn" class="danger small">全消去</button>
+        </div>
+      </div>
+      <div id="draftInfo" class="muted" style="margin-bottom: 8px;">開始フレーム：未設定</div>
+      <div class="grid-3" style="margin-bottom: 8px;">
+        <label class="field">開始F<input id="manualStart" type="number" min="1" placeholder="例: 1" /></label>
+        <label class="field">終了F<input id="manualEnd" type="number" min="1" placeholder="例: 30" /></label>
+        <div class="field"><span style="opacity:0;">追加</span><button id="addManualCut" class="small">手動追加</button></div>
+      </div>
+      <div id="cutList" class="item-list"></div>
+    </section>
+
+    <section class="card">
+      <strong style="display:block; margin-bottom: 8px;">EXOヘッダ・テキスト設定</strong>
+      <div class="grid-3" style="margin-bottom: 8px;">
+        <label class="field">width<input id="exoWidth" type="number" value="1920" /></label>
+        <label class="field">height<input id="exoHeight" type="number" value="1080" /></label>
+        <label class="field">length（総F）<input id="exoLength" type="number" value="90" /></label>
+      </div>
+      <div class="grid-3" style="margin-bottom: 8px;">
+        <label class="field">rate<input id="exoRate" type="number" value="30" /></label>
+        <label class="field">audio_rate<input id="exoAudioRate" type="number" value="44100" /></label>
+        <label class="field">audio_ch<input id="exoAudioCh" type="number" value="2" /></label>
+      </div>
+      <div class="grid-2" style="margin-bottom: 8px;">
+        <label class="field">font<input id="exoFont" type="text" value="BIZ UDゴシック" /></label>
+        <label class="field">text（UTF-16LE HEX化）<input id="exoText" type="text" value="カット" /></label>
+      </div>
+      <div class="grid-2">
+        <label class="field">サイズ<input id="exoSize" type="number" value="100" /></label>
+        <label class="field">拡大率（標準描画）<input id="exoScale" type="text" value="200.00" /></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row-between" style="margin-bottom: 8px;">
+        <strong>EXOプレビュー（CRLF）</strong>
+        <div class="row">
+          <button id="copyExoBtn" class="primary small">コピー</button>
+          <button id="downloadExoBtn" class="accent small">.exo保存</button>
+        </div>
+      </div>
+      <textarea id="exoArea" readonly></textarea>
+    </section>
+  </main>
+
+  <div class="dock">
+    <div class="dock-inner">
+      <button id="markStartBtn" class="warn">開始Fを記録</button>
+      <button id="markEndBtn" class="accent">終了Fで確定</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STORAGE_KEY = 'cut_exo_memo_v1';
+    let state = {
+      projectName: 'cut_project',
+      fps: 30,
+      draftStart: null,
+      cuts: [],
+      history: [],
+      header: { width: 1920, height: 1080, length: 90, rate: 30, audioRate: 44100, audioCh: 2 },
+      textCfg: { font: 'BIZ UDゴシック', text: 'カット', size: 100, scale: '200.00' }
+    };
+
+    const video = document.getElementById('video');
+    const videoInput = document.getElementById('videoInput');
+    const videoName = document.getElementById('videoName');
+    const videoPlaceholder = document.getElementById('videoPlaceholder');
+    const fpsSelect = document.getElementById('fpsSelect');
+    const timeDisplay = document.getElementById('timeDisplay');
+    const frameDisplay = document.getElementById('frameDisplay');
+    const playPauseBtn = document.getElementById('playPause');
+    const draftInfo = document.getElementById('draftInfo');
+    const cutListEl = document.getElementById('cutList');
+    const exoArea = document.getElementById('exoArea');
+    const toastEl = document.getElementById('toast');
+
+    const fields = {
+      width: document.getElementById('exoWidth'),
+      height: document.getElementById('exoHeight'),
+      length: document.getElementById('exoLength'),
+      rate: document.getElementById('exoRate'),
+      audioRate: document.getElementById('exoAudioRate'),
+      audioCh: document.getElementById('exoAudioCh'),
+      font: document.getElementById('exoFont'),
+      text: document.getElementById('exoText'),
+      size: document.getElementById('exoSize'),
+      scale: document.getElementById('exoScale')
+    };
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2000);
+    }
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = { ...state, ...parsed, header: { ...state.header, ...(parsed.header || {}) }, textCfg: { ...state.textCfg, ...(parsed.textCfg || {}) } };
+        }
+      } catch {}
+    }
+
+    function pushHistory() {
+      state.history.push(JSON.parse(JSON.stringify(state.cuts)));
+      if (state.history.length > 20) state.history.shift();
+    }
+
+    function getFps() { return parseFloat(state.fps) || 30; }
+    function timeToFrame1Based(sec) { return Math.max(1, Math.round(Math.max(0, sec) * getFps()) + 1); }
+    function formatTime(sec) {
+      const s = Math.max(0, sec || 0);
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      const whole = Math.floor(rem);
+      const ms = Math.floor((rem - whole) * 1000);
+      return `${String(m).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+    }
+
+    function updateReadout() {
+      const t = video.currentTime || 0;
+      timeDisplay.textContent = formatTime(t);
+      frameDisplay.textContent = `${timeToFrame1Based(t)} F`;
+    }
+
+    function seekFrames(delta) {
+      if (!video.src) return;
+      video.pause();
+      const step = 1 / getFps();
+      video.currentTime = Math.max(0, (video.currentTime || 0) + delta * step);
+      updateReadout();
+    }
+
+    // AviUtl EXOのtext=用：UTF-16LEの16進ダンプ（2048バイト=4096桁ゼロ埋め）
+    function encodeExoTextHex(str) {
+      const s = String(str ?? '');
+      const bytes = [];
+      for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        bytes.push(code & 0xff, (code >> 8) & 0xff);
+      }
+      while (bytes.length < 2048) bytes.push(0);
+      return bytes.slice(0, 2048).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function buildExo() {
+      const h = state.header;
+      const tc = state.textCfg;
+      const sorted = [...state.cuts].sort((a, b) => a.start - b.start);
+      const maxEnd = sorted.reduce((acc, c) => Math.max(acc, c.end), Number(h.length) || 90);
+      const lengthVal = Math.max(Number(h.length) || 0, maxEnd);
+      const textHex = encodeExoTextHex(tc.text);
+
+      const lines = [
+        '[exedit]',
+        `width=${Number(h.width) || 1920}`,
+        `height=${Number(h.height) || 1080}`,
+        `rate=${Number(h.rate) || 30}`,
+        `scale=1`,
+        `length=${lengthVal}`,
+        `audio_rate=${Number(h.audioRate) || 44100}`,
+        `audio_ch=${Number(h.audioCh) || 2}`
+      ];
+
+      sorted.forEach((c, idx) => {
+        lines.push(
+          `[${idx}]`,
+          `start=${c.start}`,
+          `end=${c.end}`,
+          `layer=3`,
+          `overlay=1`,
+          `camera=0`,
+          `[${idx}.0]`,
+          `_name=テキスト`,
+          `サイズ=${Number(tc.size) || 100}`,
+          `表示速度=0.0`,
+          `文字毎に個別オブジェクト=0`,
+          `移動座標上に表示する=0`,
+          `自動スクロール=0`,
+          `B=0`,
+          `I=0`,
+          `type=4`,
+          `autoadjust=0`,
+          `soft=1`,
+          `monospace=0`,
+          `align=4`,
+          `spacing_x=0`,
+          `spacing_y=0`,
+          `precision=1`,
+          `color=ff0000`,
+          `color2=ffff00`,
+          `font=${tc.font || 'BIZ UDゴシック'}`,
+          `text=${textHex}`,
+          `[${idx}.1]`,
+          `_name=標準描画`,
+          `X=0.0`,
+          `Y=0.0`,
+          `Z=0.0`,
+          `拡大率=${tc.scale || '200.00'}`,
+          `透明度=0.0`,
+          `回転=0.00`,
+          `blend=0`
+        );
+      });
+
+      return lines.join('\r\n') + '\r\n';
+    }
+
+    function renderCuts() {
+      draftInfo.textContent = state.draftStart != null ? `開始フレーム：${state.draftStart} F（終了Fを押して確定）` : '開始フレーム：未設定';
+      cutListEl.innerHTML = '';
+      if (!state.cuts.length) {
+        cutListEl.innerHTML = '<div class="muted" style="text-align:center; padding:10px 0;">カット区間はまだありません。</div>';
+        return;
+      }
+      state.cuts.forEach((c, i) => {
+        const div = document.createElement('div');
+        div.className = 'item';
+        const top = document.createElement('div');
+        top.className = 'row-between';
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = `#${i + 1}  ${c.start}F 〜 ${c.end}F（layer=3）`;
+        const del = document.createElement('button');
+        del.className = 'danger small';
+        del.textContent = '削除';
+        del.onclick = () => {
+          pushHistory();
+          state.cuts.splice(i, 1);
+          saveState();
+          renderAll();
+          showToast('区間を削除しました');
+        };
+        top.appendChild(badge);
+        top.appendChild(del);
+        div.appendChild(top);
+        cutListEl.appendChild(div);
+      });
+    }
+
+    function syncInputs() {
+      fpsSelect.value = String(state.fps || 30);
+      fields.width.value = state.header.width;
+      fields.height.value = state.header.height;
+      fields.length.value = state.header.length;
+      fields.rate.value = state.header.rate;
+      fields.audioRate.value = state.header.audioRate;
+      fields.audioCh.value = state.header.audioCh;
+      fields.font.value = state.textCfg.font;
+      fields.text.value = state.textCfg.text;
+      fields.size.value = state.textCfg.size;
+      fields.scale.value = state.textCfg.scale;
+    }
+
+    function renderAll() {
+      syncInputs();
+      renderCuts();
+      exoArea.value = buildExo();
+      updateReadout();
+    }
+
+    Object.entries(fields).forEach(([k, el]) => {
+      el.addEventListener('input', () => {
+        if (k in state.header) state.header[k] = el.value;
+        else state.textCfg[k] = el.value;
+        saveState();
+        exoArea.value = buildExo();
+      });
+    });
+
+    fpsSelect.addEventListener('change', () => {
+      state.fps = parseFloat(fpsSelect.value) || 30;
+      state.header.rate = Math.round(state.fps);
+      saveState();
+      renderAll();
+    });
+
+    videoInput.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      if (video.src) URL.revokeObjectURL(video.src);
+      video.src = URL.createObjectURL(f);
+      video.load();
+      videoPlaceholder.style.display = 'none';
+      videoName.textContent = f.name;
+      state.projectName = f.name.replace(/\.[^.]+$/, '');
+      saveState();
+      e.target.value = '';
+    });
+
+    video.addEventListener('timeupdate', updateReadout);
+    video.addEventListener('play', () => { playPauseBtn.textContent = '一時停止'; });
+    video.addEventListener('pause', () => { playPauseBtn.textContent = '再生'; updateReadout(); });
+    playPauseBtn.onclick = () => { if (video.src) (video.paused ? video.play() : video.pause()); };
+    document.getElementById('seekM10').onclick = () => seekFrames(-10);
+    document.getElementById('seekM1').onclick = () => seekFrames(-1);
+    document.getElementById('seekP1').onclick = () => seekFrames(1);
+    document.getElementById('seekP10').onclick = () => seekFrames(10);
+
+    document.getElementById('markStartBtn').onclick = () => {
+      state.draftStart = timeToFrame1Based(video.currentTime || 0);
+      saveState();
+      renderCuts();
+      showToast(`開始F: ${state.draftStart}`);
+    };
+
+    document.getElementById('markEndBtn').onclick = () => {
+      const endF = timeToFrame1Based(video.currentTime || 0);
+      const startF = state.draftStart != null ? state.draftStart : endF;
+      const s = Math.min(startF, endF);
+      const e = Math.max(startF, endF);
+      pushHistory();
+      state.cuts.push({ start: s, end: e });
+      state.draftStart = null;
+      saveState();
+      renderAll();
+      showToast(`確定: ${s}F 〜 ${e}F`);
+    };
+
+    document.getElementById('addManualCut').onclick = () => {
+      const s = parseInt(document.getElementById('manualStart').value, 10);
+      const e = parseInt(document.getElementById('manualEnd').value, 10);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || s < 1 || e < s) {
+        showToast('開始F・終了Fを正しく入力してください');
+        return;
+      }
+      pushHistory();
+      state.cuts.push({ start: s, end: e });
+      saveState();
+      renderAll();
+      showToast(`追加: ${s}F 〜 ${e}F`);
+    };
+
+    document.getElementById('undoBtn').onclick = () => {
+      if (!state.history.length) return;
+      state.cuts = state.history.pop();
+      saveState();
+      renderAll();
+      showToast('元に戻しました');
+    };
+
+    document.getElementById('clearCutsBtn').onclick = () => {
+      if (!state.cuts.length) return;
+      pushHistory();
+      state.cuts = [];
+      state.draftStart = null;
+      saveState();
+      renderAll();
+      showToast('全消去しました');
+    };
+
+    document.getElementById('copyExoBtn').onclick = async () => {
+      try { await navigator.clipboard.writeText(exoArea.value); showToast('コピーしました'); }
+      catch { exoArea.select(); document.execCommand('copy'); showToast('コピーしました'); }
+    };
+
+    document.getElementById('downloadExoBtn').onclick = () => {
+      const safeName = String(state.projectName || 'cut_project').replace(/[\\/:*?"<>|]/g, '_');
+      const blob = new Blob([exoArea.value], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}_layer3.exo`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    loadState();
+    renderAll();
+  </script>
+</body>
+</html>
