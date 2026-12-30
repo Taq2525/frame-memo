@@ -151,7 +151,7 @@
 
       <div style="margin-top: 12px;">
         <div class="row-between" style="margin-bottom: 4px;">
-          <span class="muted">タイムライン（1秒目盛り／タップで移動）</span>
+          <span class="muted">タイムライン（1秒幅固定／タップで移動）</span>
           <div class="row" style="gap: 4px;">
             <button id="zoomOutBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">−</button>
             <span id="zoomLabel" class="muted" style="min-width: 34px; text-align: center;">12x</span>
@@ -350,6 +350,7 @@
         localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(store));
       } catch (e) {
         console.warn('保存失敗', e);
+        showToast('端末保存の容量上限に達した可能性があります');
       }
     }
 
@@ -423,10 +424,24 @@
       return m > 0 ? `${m}:${String(r).padStart(2, '0')}` : `${r}s`;
     }
 
+    const PX_PER_SEC_BY_ZOOM = {
+      1: 12,
+      2: 24,
+      4: 48,
+      8: 96,
+      12: 144
+    };
+
+    function getPxPerSec() {
+      return PX_PER_SEC_BY_ZOOM[timelineZoom] || (timelineZoom * 12);
+    }
+
     function drawTimeline() {
       const cur = getCurrentProject();
+      const dur = getTimelineDuration();
+      const pxPerSec = getPxPerSec();
       const wrapW = Math.max(240, timelineScroll.clientWidth || 320);
-      const totalW = Math.round(wrapW * timelineZoom);
+      const totalW = Math.max(wrapW, Math.ceil(dur * pxPerSec) + 24);
       const cssH = 64;
       const dpr = window.devicePixelRatio || 1;
 
@@ -444,9 +459,6 @@
       // 背景
       ctx.fillStyle = '#0b1120';
       ctx.fillRect(0, 0, totalW, cssH);
-
-      const dur = getTimelineDuration();
-      const pxPerSec = totalW / dur;
 
       // カット区間の赤帯
       cur.cuts.forEach(c => {
@@ -516,7 +528,11 @@
       if (!video.src) return;
       video.pause();
       const step = 1 / getFps();
-      video.currentTime = Math.max(0, (video.currentTime || 0) + delta * step);
+      let nextTime = Math.max(0, (video.currentTime || 0) + delta * step);
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        nextTime = Math.min(video.duration, nextTime);
+      }
+      video.currentTime = nextTime;
       updateReadout();
     }
 
@@ -526,36 +542,51 @@
       if (!Number.isFinite(dur) || dur <= 0) return;
       const rect = timelineCanvas.getBoundingClientRect();
       const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      video.currentTime = ratio * dur;
+      const x = Math.max(0, clientX - rect.left);
+      const sec = Math.min(dur, x / getPxPerSec());
+      video.currentTime = sec;
       updateReadout();
     }
 
     timelineCanvas.addEventListener('click', seekFromTimelineEvent);
+    function applyTimelineZoom(nextZoom) {
+      const prevPx = getPxPerSec();
+      const curT = video.currentTime || 0;
+      const viewW = timelineScroll.clientWidth || 320;
+      timelineZoom = nextZoom;
+      zoomLabel.textContent = `${timelineZoom}x`;
+      drawTimeline();
+      const nextPx = getPxPerSec();
+      if (prevPx > 0 && nextPx > 0) {
+        const maxScroll = Math.max(0, timelineScroll.scrollWidth - viewW);
+        const targetX = curT * nextPx - viewW * 0.25;
+        timelineScroll.scrollLeft = Math.min(maxScroll, Math.max(0, targetX));
+      }
+    }
+
     zoomInBtn.onclick = () => {
       const idx = ZOOM_STEPS.indexOf(timelineZoom);
-      if (idx < ZOOM_STEPS.length - 1) {
-        timelineZoom = ZOOM_STEPS[idx + 1];
-        zoomLabel.textContent = `${timelineZoom}x`;
-        drawTimeline();
-      }
+      if (idx < ZOOM_STEPS.length - 1) applyTimelineZoom(ZOOM_STEPS[idx + 1]);
     };
     zoomOutBtn.onclick = () => {
       const idx = ZOOM_STEPS.indexOf(timelineZoom);
-      if (idx > 0) {
-        timelineZoom = ZOOM_STEPS[idx - 1];
-        zoomLabel.textContent = `${timelineZoom}x`;
-        drawTimeline();
-      }
+      if (idx > 0) applyTimelineZoom(ZOOM_STEPS[idx - 1]);
     };
     window.addEventListener('resize', drawTimeline);
 
+    let lastTextTruncatedWarn = false;
     function encodeExoTextHex(str) {
       const s = String(str ?? '');
       const bytes = [];
       for (let i = 0; i < s.length; i++) {
         const code = s.charCodeAt(i);
         bytes.push(code & 0xff, (code >> 8) & 0xff);
+      }
+      if (bytes.length > 2048 && !lastTextTruncatedWarn) {
+        lastTextTruncatedWarn = true;
+        showToast('EXOのtextは最大1024文字（2048バイト）までに切り詰められます');
+      } else if (bytes.length <= 2048) {
+        lastTextTruncatedWarn = false;
       }
       while (bytes.length < 2048) bytes.push(0);
       return bytes.slice(0, 2048).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -652,14 +683,18 @@
         cutListEl.innerHTML = '<div class="muted" style="text-align:center; padding:10px 0;">カット区間はまだありません。</div>';
         return;
       }
-      cur.cuts.forEach((c, i) => {
+      const displayItems = cur.cuts
+        .map((c, origIdx) => ({ c, origIdx }))
+        .sort((a, b) => a.c.start - b.c.start || a.c.end - b.c.end);
+
+      displayItems.forEach(({ c, origIdx }, dispIdx) => {
         const div = document.createElement('div');
         div.className = 'item';
         const top = document.createElement('div');
         top.className = 'row-between';
         const badge = document.createElement('span');
         badge.className = 'badge';
-        badge.textContent = `#${i + 1}  ${c.start}F 〜 ${c.end}F（layer=3）`;
+        badge.textContent = `#${dispIdx + 1}  ${c.start}F 〜 ${c.end}F（layer=3）`;
         badge.style.cursor = 'pointer';
         badge.onclick = () => {
           if (!video.src) return;
@@ -671,7 +706,7 @@
         del.textContent = '削除';
         del.onclick = () => {
           pushHistory(cur);
-          cur.cuts.splice(i, 1);
+          cur.cuts.splice(origIdx, 1);
           saveStore();
           renderAll();
           showToast('区間を削除しました');
@@ -679,6 +714,56 @@
         top.appendChild(badge);
         top.appendChild(del);
         div.appendChild(top);
+
+        const editRow = document.createElement('div');
+        editRow.className = 'row';
+        editRow.style.gap = '6px';
+
+        const startInp = document.createElement('input');
+        startInp.type = 'number';
+        startInp.min = '1';
+        startInp.value = String(c.start);
+        startInp.style.width = '88px';
+        startInp.style.padding = '6px 8px';
+        startInp.style.fontSize = '12px';
+        startInp.setAttribute('aria-label', `カット${dispIdx + 1}開始F`);
+
+        const tilde = document.createElement('span');
+        tilde.className = 'muted';
+        tilde.textContent = '〜';
+
+        const endInp = document.createElement('input');
+        endInp.type = 'number';
+        endInp.min = '1';
+        endInp.value = String(c.end);
+        endInp.style.width = '88px';
+        endInp.style.padding = '6px 8px';
+        endInp.style.fontSize = '12px';
+        endInp.setAttribute('aria-label', `カット${dispIdx + 1}終了F`);
+
+        const applyBtn = document.createElement('button');
+        applyBtn.className = 'primary small';
+        applyBtn.textContent = '反映';
+        applyBtn.onclick = () => {
+          const ns = parseInt(startInp.value, 10);
+          const ne = parseInt(endInp.value, 10);
+          if (!Number.isFinite(ns) || !Number.isFinite(ne) || ns < 1 || ne < ns) {
+            showToast('開始F・終了Fを正しく入力してください');
+            return;
+          }
+          pushHistory(cur);
+          cur.cuts[origIdx] = { start: ns, end: ne };
+          saveStore();
+          renderAll();
+          showToast(`#${dispIdx + 1} を ${ns}F 〜 ${ne}F に変更しました`);
+        };
+
+        editRow.appendChild(startInp);
+        editRow.appendChild(tilde);
+        editRow.appendChild(endInp);
+        editRow.appendChild(applyBtn);
+        div.appendChild(editRow);
+
         cutListEl.appendChild(div);
       });
     }
@@ -829,6 +914,9 @@
       showToast(`読込: ${f.name}`);
     });
 
+    video.addEventListener('error', () => {
+      showToast('動画を再生できません。対応形式かファイル状態を確認してください。');
+    });
     video.addEventListener('loadedmetadata', () => {
       const cur = getCurrentProject();
       if (Number.isFinite(video.duration) && video.duration > 0) {
@@ -872,7 +960,19 @@
       showToast(`確定: ${s}F 〜 ${e}F`);
     };
 
-    document.getElementById('addManualCut').onclick = () => {
+    const manualAddBtn = document.getElementById('addManualCut');
+    ['manualStart', 'manualEnd'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            manualAddBtn.click();
+          }
+        });
+      }
+    });
+    manualAddBtn.onclick = () => {
       const cur = getCurrentProject();
       const s = parseInt(document.getElementById('manualStart').value, 10);
       const e = parseInt(document.getElementById('manualEnd').value, 10);
@@ -882,6 +982,8 @@
       }
       pushHistory(cur);
       cur.cuts.push({ start: s, end: e });
+      document.getElementById('manualStart').value = '';
+      document.getElementById('manualEnd').value = '';
       saveStore();
       renderAll();
       showToast(`追加: ${s}F 〜 ${e}F`);
@@ -952,14 +1054,15 @@
       const out = [];
 
       for (let i = 0; i < s.length; i++) {
-        const ch = s[i];
-        const code = ch.charCodeAt(0);
-        if (code === 0x0a) {
+        const cp = s.codePointAt(i);
+        if (cp > 0xffff) i++;
+        const ch = String.fromCodePoint(cp);
+        if (cp === 0x0a) {
           out.push(0x0d, 0x0a); // CR+LF
           continue;
         }
-        if (code <= 0x7f) {
-          out.push(code);
+        if (cp <= 0x7f) {
+          out.push(cp);
           continue;
         }
         const pair = lookup.get(ch);
@@ -1001,9 +1104,11 @@
     let driveTokenExpiresAt = 0;
 
     driveFolderIdInput.value = localStorage.getItem(DRIVE_FOLDER_STORAGE_KEY) || DEFAULT_DRIVE_FOLDER_ID;
-    driveFolderIdInput.addEventListener('input', () => {
-      localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, driveFolderIdInput.value.trim());
-    });
+    const persistFolderId = () => {
+      localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, normalizeDriveFolderId(driveFolderIdInput.value));
+    };
+    driveFolderIdInput.addEventListener('input', persistFolderId);
+    driveFolderIdInput.addEventListener('change', persistFolderId);
 
     function normalizeDriveFolderId(raw) {
       const s = String(raw || '').trim();
@@ -1029,7 +1134,7 @@
           return;
         }
         if (window.__gisLoadFailed || !window.google || !google.accounts || !google.accounts.oauth2) {
-          reject(new Error('Google認証スクリプトを読み込めません。広告ブロッカーや通信状態を確認して再試行してください。'));
+          reject(new Error('Google認証スクリプトを読み込めません。広告ブロッカーや通信状態を確認し、ページを再読み込み（retry）してください。'));
           return;
         }
         if (!driveTokenClient) {
@@ -1055,12 +1160,17 @@
     async function findExistingDriveFile(token, fileName, folderId) {
       const escapedName = fileName.replace(/'/g, "\\'");
       const parts = [`name = '${escapedName}'`, 'trashed = false'];
-      if (folderId) parts.push(`'${folderId}' in parents`);
+      if (folderId) parts.push(`'${folderId.replace(/'/g, "\\'")}' in parents`);
       const q = encodeURIComponent(parts.join(' and '));
       const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`;
       const res = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` }
       });
+      if (res.status === 401) {
+        driveAccessToken = null;
+        driveTokenExpiresAt = 0;
+        driveStatusInput.value = '認証期限切れ（再認証が必要）';
+      }
       if (!res.ok) throw new Error(`Drive検索失敗 (${res.status})`);
       const data = await res.json();
       return (data.files && data.files[0]) ? data.files[0].id : null;
@@ -1082,6 +1192,11 @@
             body: sjisBytes
           }
         );
+        if (res.status === 401) {
+          driveAccessToken = null;
+          driveTokenExpiresAt = 0;
+          driveStatusInput.value = '認証期限切れ（再認証が必要）';
+        }
         if (!res.ok) throw new Error(`Drive上書き失敗 (${res.status})`);
         return await res.json();
       }
@@ -1113,11 +1228,19 @@
           body
         }
       );
+      if (res.status === 401) {
+        driveAccessToken = null;
+        driveTokenExpiresAt = 0;
+        driveStatusInput.value = '認証期限切れ（再認証が必要）';
+      }
       if (!res.ok) throw new Error(`Drive作成失敗 (${res.status})`);
       return await res.json();
     }
 
+    let isSavingDrive = false;
     saveDriveBtn.onclick = async () => {
+      if (isSavingDrive) return;
+      isSavingDrive = true;
       const cur = getCurrentProject();
       const fileName = buildExportFileName(cur);
       const sjisBytes = encodeShiftJisBytes(exoArea.value);
@@ -1134,6 +1257,7 @@
         driveStatusInput.value = '保存エラー';
         showToast(err?.message || 'Drive保存に失敗しました');
       } finally {
+        isSavingDrive = false;
         saveDriveBtn.disabled = false;
       }
     };
