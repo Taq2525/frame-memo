@@ -517,11 +517,32 @@
       ctx.stroke();
     }
 
+    function followPlayheadPage() {
+      if (video.paused || video.ended) return;
+      const viewW = timelineScroll.clientWidth || 0;
+      if (viewW <= 0) return;
+      const pxPerSec = getPxPerSec();
+      const playheadX = (video.currentTime || 0) * pxPerSec;
+      const curLeft = timelineScroll.scrollLeft;
+      const maxScroll = Math.max(0, timelineScroll.scrollWidth - viewW);
+      if (maxScroll <= 0) return;
+
+      const rightMargin = Math.min(24, viewW * 0.08);
+      if (playheadX >= curLeft + viewW - rightMargin) {
+        const nextLeft = Math.min(maxScroll, Math.max(0, playheadX - Math.min(24, viewW * 0.05)));
+        timelineScroll.scrollLeft = nextLeft;
+      } else if (playheadX < curLeft) {
+        const nextLeft = Math.min(maxScroll, Math.max(0, playheadX - Math.min(24, viewW * 0.05)));
+        timelineScroll.scrollLeft = nextLeft;
+      }
+    }
+
     function updateReadout() {
       const t = video.currentTime || 0;
       timeDisplay.textContent = formatTime(t);
       frameDisplay.textContent = `${timeToFrame1Based(t)} F`;
       drawTimeline();
+      followPlayheadPage();
     }
 
     function seekFrames(delta) {
