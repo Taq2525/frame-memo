@@ -7,8 +7,8 @@
   <title>動画編集点（時間・フレーム）管理</title>
   <style>
     :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
+      --bg: #0f172a;a
+      --surface: #1e293b;a
       --surface-2: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
@@ -1315,7 +1315,6 @@
         mainActions.appendChild(assignBtn);
         mainActions.appendChild(insertAboveBtn);
         mainActions.appendChild(insertBelowBtn);
-        mainActions.appendChild(editBtn);
 
         if (item.frame != null) {
           const unassignBtn = document.createElement('button');
@@ -2071,7 +2070,8 @@
       if (!file) return;
       try {
         const buf = await file.arrayBuffer();
-        const { text, encoding } = decodeTextBuffer(buf, 'auto');
+        const preferred = txtEncodingSelect ? txtEncodingSelect.value : 'auto';
+        const { text, encoding } = decodeTextBuffer(buf, preferred);
         const entries = parseSrtEntries(text);
         if (!entries.length) {
           showToast('有効なSRT字幕が見つかりませんでした');
@@ -2079,6 +2079,7 @@
           return;
         }
         const cur = getCurrentProject();
+        if (!Array.isArray(cur.telops)) cur.telops = [];
         const appendMode = cur.telops.length > 0 ? confirm(`既存テロップ（${cur.telops.length}件）の末尾に追加しますか？キャンセルで置き換えます。`) : true;
         const newItems = entries.map(en => ({
           id: uid(),
