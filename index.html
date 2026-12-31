@@ -7,8 +7,8 @@
   <title>動画編集点（時間・フレーム）管理</title>
   <style>
     :root {
-      --bg: #0f172a;a
-      --surface: #1e293b;a
+      --bg: #0f172a;
+      --surface: #1e293b;
       --surface-2: #334155;
       --text: #f8fafc;
       --muted: #94a3b8;
@@ -63,14 +63,15 @@
       gap: 6px;
     }
     .sticky-top-row {
-      display: grid;
-      grid-template-columns: 148px 1fr;
-      gap: 8px;
-      align-items: center;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: stretch;
     }
     .sticky-video-box {
       position: relative;
       width: 100%;
+      max-height: 42vh;
       aspect-ratio: 16 / 9;
       background: #000;
       border-radius: 8px;
@@ -393,7 +394,11 @@
     .item-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
+      max-height: 34vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 2px;
     }
 
     .item {
@@ -583,8 +588,8 @@
       <div class="sticky-top-row">
         <div class="sticky-video-box">
           <video id="video" playsinline controls></video>
-          <div id="videoPlaceholder" class="video-placeholder" style="font-size:10px; padding:4px;">
-            <div>動画未選択</div>
+          <div id="videoPlaceholder" class="video-placeholder" style="font-size:12px; padding:8px;">
+            <div>MP4動画を選択するとここに表示されます</div>
           </div>
         </div>
         <div class="sticky-controls">
@@ -2070,7 +2075,7 @@
       if (!file) return;
       try {
         const buf = await file.arrayBuffer();
-        const preferred = txtEncodingSelect ? txtEncodingSelect.value : 'auto';
+        const preferred = (txtEncodingSelect && txtEncodingSelect.value) ? txtEncodingSelect.value : 'auto';
         const { text, encoding } = decodeTextBuffer(buf, preferred);
         const entries = parseSrtEntries(text);
         if (!entries.length) {
