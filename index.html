@@ -660,9 +660,14 @@
           <input id="srtFileInput" type="file" accept=".srt,text/plain" />
           <button id="addTelopBtn" class="small">＋ テロップ追加</button>
         </div>
-        <label class="muted" style="display:flex; align-items:center; gap:4px;">
-          <input type="checkbox" id="filterUnassigned" /> 未割当のみ
-        </label>
+        <div class="row" style="gap:10px;">
+          <label class="muted" style="display:flex; align-items:center; gap:4px;">
+            <input type="checkbox" id="copyOnInsert" /> 追加時にテロップコピー
+          </label>
+          <label class="muted" style="display:flex; align-items:center; gap:4px;">
+            <input type="checkbox" id="filterUnassigned" /> 未割当のみ
+          </label>
+        </div>
       </div>
       <div id="telopList" class="item-list"></div>
     </section>
@@ -739,7 +744,8 @@
         </div>
         <span id="importPreviewCount" class="muted">有効なテロップ：0件（空行は除外）</span>
       </div>
-      <textarea id="importText" placeholder="ここにテロップを改行区切りで貼り付けるか、.txtファイルを読み込んでください。&#10;空行やスペースのみの行は自動で無視されます。"></textarea>
+      <textarea id="importText" placeholder="ここにテロップを改行区切りで貼り付けるか、.txtファイルを読み込んでください。
+空行やスペースのみの行は自動で無視されます。"></textarea>
       <div class="row">
         <button id="importAppendBtn" class="primary" style="flex:1;">末尾に追加して取込</button>
         <button id="importReplaceBtn" class="danger" style="flex:1;">置換えで取込</button>
@@ -823,6 +829,7 @@
     const telopListEl = document.getElementById('telopList');
     const markerListEl = document.getElementById('markerList');
     const filterUnassignedEl = document.getElementById('filterUnassigned');
+    const copyOnInsertEl = document.getElementById('copyOnInsert');
 
     const nextDockTextEl = document.getElementById('nextDockText');
     const nextDockAssignBtn = document.getElementById('nextDockAssignBtn');
@@ -1262,19 +1269,16 @@
         textInput.className = 'inline-edit-input';
         textInput.value = item.text;
         textInput.setAttribute('aria-label', 'テロップ文言');
+        textInput.placeholder = 'タップしてテロップを入力';
         const commitInlineEdit = () => {
-          const trimmed = textInput.value.trim();
-          if (!trimmed) {
-            textInput.value = item.text;
-            return;
-          }
-          if (trimmed !== item.text) {
-            item.text = trimmed;
+          const nextText = textInput.value.replace(/\r?\n/g, ' ').trim();
+          if (nextText !== item.text) {
+            item.text = nextText;
             saveStore();
             renderExport();
             renderNextDock();
             drawTimeline();
-            showToast('テロップを更新しました');
+            showToast(nextText ? 'テロップを更新しました' : 'テロップを空にしました');
           }
         };
         textInput.addEventListener('change', commitInlineEdit);
@@ -1768,16 +1772,16 @@
 
     document.getElementById('addTelopBtn').onclick = () => {
       const cur = getCurrentProject();
-      const text = prompt('追加するテロップ文言を入力');
-      if (text === null) return;
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      cur.telops.push({ id: uid(), text: trimmed, time: null, frame: null });
+      if (!Array.isArray(cur.telops)) cur.telops = [];
+      const newItem = { id: uid(), text: '', time: null, frame: null };
+      cur.telops.push(newItem);
       saveStore();
       renderProjectBar();
       renderTelops();
       renderExport();
       renderNextDock();
+      drawTimeline();
+      showToast('空のテロップを追加しました');
     };
 
     document.getElementById('openImportBtn').onclick = () => {
@@ -2023,20 +2027,19 @@
       const cur = getCurrentProject();
       const idx = cur.telops.findIndex(t => t.id === targetId);
       if (idx === -1) return;
-      const label = offset < 0 ? '上に追加するテロップ文言' : '下に追加するテロップ文言';
-      const next = prompt(label);
-      if (next === null) return;
-      const trimmed = next.trim();
-      if (!trimmed) return;
+      const baseItem = cur.telops[idx];
+      const shouldCopy = !!(copyOnInsertEl && copyOnInsertEl.checked);
+      const nextText = shouldCopy ? (baseItem.text || '') : '';
       const insertAt = Math.min(cur.telops.length, Math.max(0, idx + (offset < 0 ? 0 : 1)));
-      cur.telops.splice(insertAt, 0, { id: uid(), text: trimmed, time: null, frame: null });
+      cur.telops.splice(insertAt, 0, { id: uid(), text: nextText, time: null, frame: null });
       saveStore();
       renderProjectBar();
       renderTelops();
       renderExport();
       renderNextDock();
       drawTimeline();
-      showToast(offset < 0 ? '上にテロップを追加しました' : '下にテロップを追加しました');
+      const posLabel = offset < 0 ? '上' : '下';
+      showToast(shouldCopy ? `${posLabel}にコピー追加しました` : `${posLabel}に空のテロップを追加しました`);
     }
 
     // --- SRT Import (start time -> edit frame) ---
