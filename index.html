@@ -107,6 +107,22 @@
       font-size: 13px;
     }
 
+
+    .timeline-scroll {
+      margin-top: 10px;
+      overflow-x: auto;
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .timeline-canvas {
+      display: block;
+      height: 64px;
+      cursor: pointer;
+      touch-action: pan-x;
+    }
+
     .video-box {
       position: relative;
       width: 100%;
@@ -471,6 +487,7 @@
       border-radius: 999px;
     }
   </style>
+  <script id="gisScript" src="https://accounts.google.com/gsi/client" async defer onerror="window.__gisLoadFailed = true;"></script>
 </head>
 <body>
   <header>
@@ -531,6 +548,20 @@
         <button id="seekP1">+1F</button>
         <button id="seekP10">+10F</button>
       </div>
+
+      <div style="margin-top: 12px;">
+        <div class="row-between" style="margin-bottom: 4px;">
+          <span class="muted">タイムライン（タップで移動／再生中ページ追従）</span>
+          <div class="row" style="gap: 4px;">
+            <button id="zoomOutBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">−</button>
+            <span id="zoomLabel" class="muted" style="min-width: 34px; text-align: center;">12x</span>
+            <button id="zoomInBtn" class="ghost small" style="min-height: 30px; padding: 2px 10px;">＋</button>
+          </div>
+        </div>
+        <div id="timelineScroll" class="timeline-scroll">
+          <canvas id="timelineCanvas" class="timeline-canvas"></canvas>
+        </div>
+      </div>
     </section>
 
     <nav class="tabs">
@@ -543,6 +574,8 @@
       <div class="row-between">
         <div class="row">
           <button id="openImportBtn" class="primary small">テロップ一括取込</button>
+          <label class="file-label small" for="srtFileInput" style="min-height:36px; padding:6px 12px; font-size:12px;">SRT取込</label>
+          <input id="srtFileInput" type="file" accept=".srt,text/plain" />
           <button id="addTelopBtn" class="small">＋ テロップ追加</button>
         </div>
         <label class="muted" style="display:flex; align-items:center; gap:4px;">
@@ -579,8 +612,13 @@
         </label>
       </div>
       <textarea id="exportArea" readonly></textarea>
+      <div class="row" style="margin-bottom:8px;">
+        <input id="driveFolderId" type="text" placeholder="DriveフォルダID（任意・URL可）" style="flex:1; min-width:180px; font-size:12px;" />
+        <input id="driveStatusInput" type="text" value="未認証（保存時にログイン）" readonly style="width:210px; font-size:12px;" />
+      </div>
       <div class="row">
         <button id="copyBtn" class="primary" style="flex:1;">コピー</button>
+        <button id="saveDriveBtn" class="primary" style="flex:1;">Driveに保存</button>
         <button id="downloadBtn" class="accent" style="flex:1;">ファイル保存</button>
       </div>
       <div class="row-between" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
@@ -997,6 +1035,8 @@
       const t = video.currentTime || 0;
       timeDisplay.textContent = formatTime(t);
       frameDisplay.textContent = `${timeToFrame(t)} F`;
+      drawTimeline();
+      followPlayheadPage();
     }
 
     function scheduleFrameCallback() {
@@ -1160,6 +1200,16 @@
           showToast(`割当: ${item.frame} F`);
         };
 
+        const insertAboveBtn = document.createElement('button');
+        insertAboveBtn.className = 'ghost small';
+        insertAboveBtn.textContent = '上に追加';
+        insertAboveBtn.onclick = () => insertTelopRelative(item.id, -1);
+
+        const insertBelowBtn = document.createElement('button');
+        insertBelowBtn.className = 'ghost small';
+        insertBelowBtn.textContent = '下に追加';
+        insertBelowBtn.onclick = () => insertTelopRelative(item.id, 1);
+
         const editBtn = document.createElement('button');
         editBtn.className = 'small';
         editBtn.textContent = '編集';
@@ -1173,9 +1223,12 @@
           renderTelops();
           renderExport();
           renderNextDock();
+          drawTimeline();
         };
 
         mainActions.appendChild(assignBtn);
+        mainActions.appendChild(insertAboveBtn);
+        mainActions.appendChild(insertBelowBtn);
         mainActions.appendChild(editBtn);
 
         if (item.frame != null) {
@@ -1535,6 +1588,9 @@
       showToast(`読込: ${file.name}`);
     });
 
+    video.addEventListener('error', () => {
+      showToast('動画を再生できません。対応形式かファイル状態を確認してください。');
+    });
     video.addEventListener('timeupdate', updateReadout);
     video.addEventListener('seeked', () => {
       updateReadout();
@@ -1724,8 +1780,378 @@
       showToast('この動画の記録をクリアしました');
     };
 
+
+    // --- Timeline (1s fixed zoom + page-style playback follow) ---
+    const timelineScroll = document.getElementById('timelineScroll');
+    const timelineCanvas = document.getElementById('timelineCanvas');
+    const zoomInBtn = document.getElementById('zoomInBtn');
+    const zoomOutBtn = document.getElementById('zoomOutBtn');
+    const zoomLabel = document.getElementById('zoomLabel');
+    let timelineZoom = 12;
+    const ZOOM_STEPS = [1, 2, 4, 8, 12];
+    const PX_PER_SEC_BY_ZOOM = { 1: 12, 2: 24, 4: 48, 8: 96, 12: 144 };
+
+    function getPxPerSec() {
+      return PX_PER_SEC_BY_ZOOM[timelineZoom] || (timelineZoom * 12);
+    }
+
+    function getTimelineDuration() {
+      const cur = getCurrentProject();
+      if (Number.isFinite(video.duration) && video.duration > 0) return video.duration;
+      const maxT = Math.max(
+        0,
+        ...(cur.telops || []).map(t => t.time || 0),
+        ...(cur.markers || []).map(m => m.time || 0)
+      );
+      return Math.max(5, maxT + 2);
+    }
+
+    function drawTimeline() {
+      if (!timelineCanvas || !timelineScroll) return;
+      const cur = getCurrentProject();
+      const dur = getTimelineDuration();
+      const pxPerSec = getPxPerSec();
+      const wrapW = Math.max(240, timelineScroll.clientWidth || 320);
+      const totalW = Math.max(wrapW, Math.ceil(dur * pxPerSec) + 24);
+      const cssH = 64;
+      const dpr = window.devicePixelRatio || 1;
+
+      if (timelineCanvas.width !== Math.round(totalW * dpr) || timelineCanvas.height !== Math.round(cssH * dpr)) {
+        timelineCanvas.width = Math.round(totalW * dpr);
+        timelineCanvas.height = Math.round(cssH * dpr);
+        timelineCanvas.style.width = `${totalW}px`;
+        timelineCanvas.style.height = `${cssH}px`;
+      }
+
+      const ctx = timelineCanvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, totalW, cssH);
+      ctx.fillStyle = '#0b1120';
+      ctx.fillRect(0, 0, totalW, cssH);
+
+      // Telop markers (blue ticks)
+      (cur.telops || []).forEach(t => {
+        if (t.time == null) return;
+        const x = Math.max(0, t.time * pxPerSec);
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.35)';
+        ctx.fillRect(x, 18, 4, cssH - 18);
+        ctx.strokeStyle = '#60a5fa';
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, 18);
+        ctx.lineTo(x + 0.5, cssH);
+        ctx.stroke();
+      });
+
+      // SE/Image markers (amber ticks)
+      (cur.markers || []).forEach(m => {
+        if (m.time == null) return;
+        const x = Math.max(0, m.time * pxPerSec);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.45)';
+        ctx.fillRect(x, 24, 3, cssH - 24);
+      });
+
+      // Ruler
+      const labelEverySec = pxPerSec >= 44 ? 1 : pxPerSec >= 22 ? 2 : pxPerSec >= 9 ? 5 : 10;
+      const maxSec = Math.ceil(dur);
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textBaseline = 'top';
+      for (let s = 0; s <= maxSec; s++) {
+        const x = s * pxPerSec;
+        const major = (s % labelEverySec === 0);
+        ctx.strokeStyle = major ? 'rgba(148, 163, 184, 0.55)' : 'rgba(148, 163, 184, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, major ? 0 : 12);
+        ctx.lineTo(x + 0.5, cssH);
+        ctx.stroke();
+        if (major) {
+          ctx.fillStyle = '#94a3b8';
+          const m = Math.floor(s / 60);
+          const r = s % 60;
+          ctx.fillText(m > 0 ? `${m}:${String(r).padStart(2, '0')}` : `${r}s`, x + 3, 2);
+        }
+      }
+
+      // Playhead (green)
+      const curT = video.currentTime || 0;
+      const px = Math.min(totalW - 1, Math.max(0, curT * pxPerSec));
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, cssH);
+      ctx.stroke();
+    }
+
+    function followPlayheadPage() {
+      if (video.paused || video.ended || !timelineScroll) return;
+      const viewW = timelineScroll.clientWidth || 0;
+      if (viewW <= 0) return;
+      const pxPerSec = getPxPerSec();
+      const playheadX = (video.currentTime || 0) * pxPerSec;
+      const curLeft = timelineScroll.scrollLeft;
+      const maxScroll = Math.max(0, timelineScroll.scrollWidth - viewW);
+      if (maxScroll <= 0) return;
+      const rightMargin = Math.min(24, viewW * 0.08);
+      if (playheadX >= curLeft + viewW - rightMargin || playheadX < curLeft) {
+        timelineScroll.scrollLeft = Math.min(maxScroll, Math.max(0, playheadX - Math.min(24, viewW * 0.05)));
+      }
+    }
+
+    function applyTimelineZoom(nextZoom) {
+      const prevPx = getPxPerSec();
+      const curT = video.currentTime || 0;
+      const viewW = timelineScroll.clientWidth || 320;
+      timelineZoom = nextZoom;
+      zoomLabel.textContent = `${timelineZoom}x`;
+      drawTimeline();
+      const nextPx = getPxPerSec();
+      if (prevPx > 0 && nextPx > 0) {
+        const maxScroll = Math.max(0, timelineScroll.scrollWidth - viewW);
+        timelineScroll.scrollLeft = Math.min(maxScroll, Math.max(0, curT * nextPx - viewW * 0.25));
+      }
+    }
+
+    zoomInBtn.onclick = () => {
+      const i = ZOOM_STEPS.indexOf(timelineZoom);
+      if (i < ZOOM_STEPS.length - 1) applyTimelineZoom(ZOOM_STEPS[i + 1]);
+    };
+    zoomOutBtn.onclick = () => {
+      const i = ZOOM_STEPS.indexOf(timelineZoom);
+      if (i > 0) applyTimelineZoom(ZOOM_STEPS[i - 1]);
+    };
+    timelineCanvas.addEventListener('click', (e) => {
+      if (!video.src) return;
+      const dur = getTimelineDuration();
+      const rect = timelineCanvas.getBoundingClientRect();
+      const x = Math.max(0, e.clientX - rect.left);
+      queueSeekToTime(Math.min(dur, x / getPxPerSec()));
+    });
+    window.addEventListener('resize', drawTimeline);
+
+    // --- Insert telop above / below ---
+    function insertTelopRelative(targetId, offset) {
+      const cur = getCurrentProject();
+      const idx = cur.telops.findIndex(t => t.id === targetId);
+      if (idx === -1) return;
+      const label = offset < 0 ? '上に追加するテロップ文言' : '下に追加するテロップ文言';
+      const next = prompt(label);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed) return;
+      const insertAt = Math.min(cur.telops.length, Math.max(0, idx + (offset < 0 ? 0 : 1)));
+      cur.telops.splice(insertAt, 0, { id: uid(), text: trimmed, time: null, frame: null });
+      saveStore();
+      renderProjectBar();
+      renderTelops();
+      renderExport();
+      renderNextDock();
+      drawTimeline();
+      showToast(offset < 0 ? '上にテロップを追加しました' : '下にテロップを追加しました');
+    }
+
+    // --- SRT Import (start time -> edit frame) ---
+    function parseSrtTimeToSec(str) {
+      const m = String(str || '').trim().match(/(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})/);
+      if (!m) return null;
+      const h = parseInt(m[1], 10);
+      const min = parseInt(m[2], 10);
+      const s = parseInt(m[3], 10);
+      const ms = parseInt(m[4].padEnd(3, '0'), 10);
+      return h * 3600 + min * 60 + s + ms / 1000;
+    }
+
+    function parseSrtEntries(text) {
+      const norm = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const blocks = norm.split(/\n\s*\n/);
+      const entries = [];
+      for (const block of blocks) {
+        const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.length < 2) continue;
+        const timeLineIdx = lines.findIndex(l => l.includes('-->'));
+        if (timeLineIdx === -1) continue;
+        const parts = lines[timeLineIdx].split('-->');
+        const startSec = parseSrtTimeToSec(parts[0]);
+        if (startSec == null) continue;
+        const subtitleText = lines.slice(timeLineIdx + 1).join(' ').replace(/<[^>]+>/g, '').trim();
+        if (!subtitleText) continue;
+        entries.push({ time: startSec, frame: timeToFrame(startSec), text: subtitleText });
+      }
+      return entries;
+    }
+
+    const srtFileInput = document.getElementById('srtFileInput');
+    srtFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        const { text, encoding } = decodeTextBuffer(buf, 'auto');
+        const entries = parseSrtEntries(text);
+        if (!entries.length) {
+          showToast('有効なSRT字幕が見つかりませんでした');
+          srtFileInput.value = '';
+          return;
+        }
+        const cur = getCurrentProject();
+        const appendMode = cur.telops.length > 0 ? confirm(`既存テロップ（${cur.telops.length}件）の末尾に追加しますか？キャンセルで置き換えます。`) : true;
+        const newItems = entries.map(en => ({
+          id: uid(),
+          text: en.text,
+          time: en.time,
+          frame: en.frame
+        }));
+        cur.telops = appendMode ? [...cur.telops, ...newItems] : newItems;
+        saveStore();
+        applyProjectToUI();
+        drawTimeline();
+        showToast(`SRT取込: ${newItems.length}件（${encoding}）`);
+      } catch (err) {
+        console.warn('SRT読込失敗', err);
+        showToast('SRTの読み込みに失敗しました');
+      }
+      srtFileInput.value = '';
+    });
+
+    // --- Google Drive Export ---
+    const DRIVE_CLIENT_ID = '824800003820-15eb6ivpesjr0516bcsb0iod6oo5htvn.apps.googleusercontent.com';
+    const DEFAULT_DRIVE_FOLDER_ID = '1K1elyuqqV5nJGAzf6ecqLY81qFEI1Llp';
+    const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+    const DRIVE_FOLDER_STORAGE_KEY = 'frame_memo_drive_folder_v1';
+
+    const saveDriveBtn = document.getElementById('saveDriveBtn');
+    const driveFolderIdInput = document.getElementById('driveFolderId');
+    const driveStatusInput = document.getElementById('driveStatusInput');
+
+    let driveTokenClient = null;
+    let driveAccessToken = null;
+    let driveTokenExpiresAt = 0;
+    let isSavingDrive = false;
+
+    driveFolderIdInput.value = localStorage.getItem(DRIVE_FOLDER_STORAGE_KEY) || DEFAULT_DRIVE_FOLDER_ID;
+    const persistDriveFolder = () => {
+      const s = String(driveFolderIdInput.value || '').trim();
+      const m = s.match(/folders\/([a-zA-Z0-9_-]+)/);
+      const norm = m ? m[1] : s.split(/[?#]/)[0].trim();
+      localStorage.setItem(DRIVE_FOLDER_STORAGE_KEY, norm);
+      return norm;
+    };
+    driveFolderIdInput.addEventListener('input', persistDriveFolder);
+    driveFolderIdInput.addEventListener('change', persistDriveFolder);
+
+    function requestDriveToken() {
+      return new Promise((resolve, reject) => {
+        if (driveAccessToken && Date.now() < driveTokenExpiresAt - 15000) {
+          resolve(driveAccessToken);
+          return;
+        }
+        if (window.__gisLoadFailed || !window.google || !google.accounts || !google.accounts.oauth2) {
+          reject(new Error('Google認証スクリプトを読み込めません'));
+          return;
+        }
+        if (!driveTokenClient) {
+          driveTokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: DRIVE_CLIENT_ID,
+            scope: DRIVE_SCOPE,
+            callback: (resp) => {
+              if (resp && resp.access_token) {
+                driveAccessToken = resp.access_token;
+                driveTokenExpiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+                driveStatusInput.value = '認証済み（有効）';
+                resolve(driveAccessToken);
+              } else {
+                reject(new Error(resp?.error || 'Google認証がキャンセルされました'));
+              }
+            }
+          });
+        }
+        driveTokenClient.requestAccessToken({ prompt: driveAccessToken ? '' : 'consent' });
+      });
+    }
+
+    async function findExistingDriveFile(token, fileName, folderId) {
+      const escaped = fileName.replace(/'/g, "\\'");
+      const parts = [`name = '${escaped}'`, 'trashed = false'];
+      if (folderId) parts.push(`'${folderId.replace(/'/g, "\\'")}' in parents`);
+      const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(parts.join(' and '))}&fields=files(id,name)&pageSize=1`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) { driveAccessToken = null; driveTokenExpiresAt = 0; driveStatusInput.value = '認証期限切れ'; }
+      if (!res.ok) throw new Error(`Drive検索失敗 (${res.status})`);
+      const data = await res.json();
+      return (data.files && data.files[0]) ? data.files[0].id : null;
+    }
+
+    async function uploadTextToDrive(fileName, textContent, folderId) {
+      const token = await requestDriveToken();
+      const existingId = await findExistingDriveFile(token, fileName, folderId);
+      const bytes = new TextEncoder().encode(textContent);
+
+      if (existingId) {
+        const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=media`, {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain; charset=UTF-8' },
+          body: bytes
+        });
+        if (res.status === 401) { driveAccessToken = null; driveTokenExpiresAt = 0; driveStatusInput.value = '認証期限切れ'; }
+        if (!res.ok) throw new Error(`Drive上書き失敗 (${res.status})`);
+        return await res.json();
+      }
+
+      const boundary = 'memo_boundary_' + Date.now().toString(16);
+      const meta = { name: fileName, mimeType: 'text/plain' };
+      if (folderId) meta.parents = [folderId];
+      const enc = new TextEncoder();
+      const p1 = enc.encode(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n`);
+      const p3 = enc.encode(`\r\n--${boundary}--\r\n`);
+      const body = new Uint8Array(p1.length + bytes.length + p3.length);
+      body.set(p1, 0);
+      body.set(bytes, p1.length);
+      body.set(p3, p1.length + bytes.length);
+
+      const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body
+      });
+      if (res.status === 401) { driveAccessToken = null; driveTokenExpiresAt = 0; driveStatusInput.value = '認証期限切れ'; }
+      if (!res.ok) throw new Error(`Drive作成失敗 (${res.status})`);
+      return await res.json();
+    }
+
+    saveDriveBtn.onclick = async () => {
+      if (isSavingDrive) return;
+      isSavingDrive = true;
+      renderExport();
+      const cur = getCurrentProject();
+      const fmt = exportFormatEl.value;
+      const ext = (fmt === 'csv' || fmt === 'custom6') ? 'csv' : 'txt';
+      const baseName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'edit_points');
+      const fileName = `${baseName}_points.${ext}`;
+      if (!exportAreaEl.value || !exportAreaEl.value.trim()) {
+        isSavingDrive = false;
+        showToast('出力するデータが空です');
+        return;
+      }
+      const folderId = persistDriveFolder();
+
+      saveDriveBtn.disabled = true;
+      driveStatusInput.value = 'アップロード中...';
+      try {
+        await uploadTextToDrive(fileName, exportAreaEl.value, folderId);
+        driveStatusInput.value = '保存完了（Drive反映済）';
+        showToast(`Drive保存完了: ${fileName}`);
+      } catch (err) {
+        console.error(err);
+        driveStatusInput.value = '保存エラー';
+        showToast(err?.message || 'Drive保存に失敗しました');
+      } finally {
+        isSavingDrive = false;
+        saveDriveBtn.disabled = false;
+      }
+    };
+
     loadStore();
     applyProjectToUI();
+    drawTimeline();
   </script>
 </body>
 </html>
