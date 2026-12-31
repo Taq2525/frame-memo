@@ -744,8 +744,7 @@
         </div>
         <span id="importPreviewCount" class="muted">有効なテロップ：0件（空行は除外）</span>
       </div>
-      <textarea id="importText" placeholder="ここにテロップを改行区切りで貼り付けるか、.txtファイルを読み込んでください。
-空行やスペースのみの行は自動で無視されます。"></textarea>
+      <textarea id="importText" placeholder="ここにテロップを改行区切りで貼り付けるか、.txtファイルを読み込んでください。&#10;空行やスペースのみの行は自動で無視されます。"></textarea>
       <div class="row">
         <button id="importAppendBtn" class="primary" style="flex:1;">末尾に追加して取込</button>
         <button id="importReplaceBtn" class="danger" style="flex:1;">置換えで取込</button>
@@ -1492,6 +1491,23 @@
       return cleaned || 'edit_points';
     }
 
+    function formatExportStamp(date = new Date()) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const mm = pad(date.getMonth() + 1);
+      const dd = pad(date.getDate());
+      const hh = pad(date.getHours());
+      const mi = pad(date.getMinutes());
+      const ss = pad(date.getSeconds());
+      return `${mm}${dd}_${hh}${mi}${ss}`;
+    }
+
+    function buildExportFileName(project, ext) {
+      const rawName = project?.name || project?.videoMeta?.name || 'edit_points';
+      const projectName = sanitizeFileName(rawName);
+      const stamp = formatExportStamp();
+      return `point_${stamp}_${projectName}.${ext}`;
+    }
+
     function buildTelopExportRows() {
       const cur = getCurrentProject();
       const includeUnassigned = includeUnassignedEl.checked;
@@ -1850,12 +1866,12 @@
       const cur = getCurrentProject();
       const fmt = exportFormatEl.value;
       const ext = (fmt === 'csv' || fmt === 'custom6') ? 'csv' : 'txt';
-      const baseName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'edit_points');
+      const fileName = buildExportFileName(cur, ext);
       const blob = new Blob([exportAreaEl.value], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${baseName}_points.${ext}`;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
     };
@@ -2219,8 +2235,7 @@
       const cur = getCurrentProject();
       const fmt = exportFormatEl.value;
       const ext = (fmt === 'csv' || fmt === 'custom6') ? 'csv' : 'txt';
-      const baseName = sanitizeFileName(cur.name || cur.videoMeta?.name || 'edit_points');
-      const fileName = `${baseName}_points.${ext}`;
+      const fileName = buildExportFileName(cur, ext);
       if (!exportAreaEl.value || !exportAreaEl.value.trim()) {
         isSavingDrive = false;
         showToast('出力するデータが空です');
