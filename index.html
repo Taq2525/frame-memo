@@ -1867,7 +1867,9 @@
       const fmt = exportFormatEl.value;
       const ext = (fmt === 'csv' || fmt === 'custom6') ? 'csv' : 'txt';
       const fileName = buildExportFileName(cur, ext);
-      const blob = new Blob([exportAreaEl.value], { type: 'text/plain;charset=utf-8' });
+      const payload = ext === 'csv' ? `\uFEFF${exportAreaEl.value}` : exportAreaEl.value;
+      const mime = ext === 'csv' ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8';
+      const blob = new Blob([payload], { type: mime });      
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
