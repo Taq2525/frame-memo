@@ -2196,7 +2196,9 @@
     async function uploadTextToDrive(fileName, textContent, folderId) {
       const token = await requestDriveToken();
       const existingId = await findExistingDriveFile(token, fileName, folderId);
-      const bytes = new TextEncoder().encode(textContent);
+      const isCsv = /\.csv$/i.test(fileName);
+      const payload = isCsv && !textContent.startsWith('\uFEFF') ? `\uFEFF${textContent}` : textContent;
+      const bytes = new TextEncoder().encode(payload);
 
       if (existingId) {
         const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingId)}?uploadType=media`, {
